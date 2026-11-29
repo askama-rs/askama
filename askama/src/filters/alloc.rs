@@ -141,7 +141,7 @@ impl<S: FastWritable> FastWritable for Lower<S> {
         dest: &mut dyn fmt::Write,
         values: &dyn crate::Values,
     ) -> crate::Result<()> {
-        let mut buffer = Buffer::new();
+        let mut buffer = SmallString::new();
         self.0.write_into(&mut buffer, values)?;
         let s = buffer.as_mut_str();
         if s.is_ascii() {
@@ -178,13 +178,13 @@ fn title_ascii(s: &mut str) {
 }
 
 /// Collects a filter's input on the stack while it is short, so that most calls don't allocate.
-struct Buffer {
+struct SmallString {
     stack: [u8; 64],
     len: usize,
     heap: String,
 }
 
-impl Buffer {
+impl SmallString {
     fn new() -> Self {
         Self {
             stack: [0; 64],
@@ -201,7 +201,7 @@ impl Buffer {
     }
 }
 
-impl fmt::Write for Buffer {
+impl fmt::Write for SmallString {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         let end = self.len + s.len();
         if self.heap.is_empty() && end <= self.stack.len() {
@@ -295,7 +295,7 @@ impl<S: FastWritable> FastWritable for Upper<S> {
         dest: &mut dyn fmt::Write,
         values: &dyn crate::Values,
     ) -> crate::Result<()> {
-        let mut buffer = Buffer::new();
+        let mut buffer = SmallString::new();
         self.0.write_into(&mut buffer, values)?;
         let s = buffer.as_mut_str();
         if s.is_ascii() {
@@ -384,7 +384,7 @@ impl<S: FastWritable> FastWritable for Trim<S> {
         dest: &mut dyn fmt::Write,
         values: &dyn crate::Values,
     ) -> crate::Result<()> {
-        let mut buffer = Buffer::new();
+        let mut buffer = SmallString::new();
         self.0.write_into(&mut buffer, values)?;
         Ok(dest.write_str(buffer.as_mut_str().trim())?)
     }
@@ -452,7 +452,7 @@ impl<S: FastWritable> FastWritable for Capitalize<S> {
         dest: &mut dyn fmt::Write,
         values: &dyn crate::Values,
     ) -> crate::Result<()> {
-        let mut buffer = Buffer::new();
+        let mut buffer = SmallString::new();
         self.0.write_into(&mut buffer, values)?;
         let s = buffer.as_mut_str();
         if s.is_ascii() {
@@ -521,7 +521,7 @@ impl<S: FastWritable> FastWritable for Title<S> {
         dest: &mut dyn fmt::Write,
         values: &dyn crate::Values,
     ) -> crate::Result<()> {
-        let mut buffer = Buffer::new();
+        let mut buffer = SmallString::new();
         self.0.write_into(&mut buffer, values)?;
         let s = buffer.as_mut_str();
         if s.is_ascii() {
