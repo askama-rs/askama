@@ -3,7 +3,9 @@ use core::fmt;
 
 use crate::{FastWritable, NO_VALUES, Values};
 
-/// Returns adequate string representation (in KB, ..) of number of bytes
+/// Returns adequate string representation (in KB, ..) of number of bytes.
+///
+/// Negative numbers passed to the template filter are rendered as `0 B`.
 ///
 /// ## Example
 /// ```
@@ -24,6 +26,74 @@ use crate::{FastWritable, NO_VALUES, Values};
 pub fn filesizeformat(bytes: u128, precision: u8) -> Result<FilesizeFormatFilter, Infallible> {
     Ok(FilesizeFormatFilter { bytes, precision })
 }
+
+/// Byte count for [`filesizeformat`], with negative numbers clamped to zero.
+///
+/// Generated code calls this instead of casting with `as u128`. That cast wraps
+/// signed integers, so `-1i64` used to render as hundreds of millions of quettabytes.
+#[doc(hidden)]
+#[inline]
+pub fn filesize_bytes<T>(value: T) -> u128
+where
+    T: crate::helpers::PrimitiveType,
+    T::Value: AsByteCount,
+{
+    value.get().as_byte_count()
+}
+
+/// Primitive values accepted by the [`filesizeformat`] filter.
+///
+/// Keep this in sync with `primitive_type!` in `askama::helpers`.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(message = "`filesizeformat` expected a number, found `{Self}`")]
+pub trait AsByteCount: Copy {
+    /// Non-negative byte count. Negative inputs are clamped to zero.
+    fn as_byte_count(self) -> u128;
+}
+
+macro_rules! byte_count_from {
+    ($($ty:ty),* $(,)?) => {$(
+        impl AsByteCount for $ty {
+            #[inline]
+            fn as_byte_count(self) -> u128 {
+                u128::from(self)
+            }
+        }
+    )*};
+}
+
+byte_count_from!(bool, u8, u16, u32, u64, u128);
+
+macro_rules! byte_count_try_from {
+    ($($ty:ty),* $(,)?) => {$(
+        impl AsByteCount for $ty {
+            #[inline]
+            fn as_byte_count(self) -> u128 {
+                // `TryFrom` rejects negatives. `as u128` would wrap them.
+                u128::try_from(self).unwrap_or(0)
+            }
+        }
+    )*};
+}
+
+byte_count_try_from!(i8, i16, i32, i64, i128, isize, usize);
+
+macro_rules! byte_count_float {
+    ($($ty:ty),* $(,)?) => {$(
+        impl AsByteCount for $ty {
+            #[inline]
+            fn as_byte_count(self) -> u128 {
+                // Saturating cast: negatives and NaN become 0, overflow becomes `u128::MAX`.
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                {
+                    self as u128
+                }
+            }
+        }
+    )*};
+}
+
+byte_count_float!(f32, f64);
 
 #[derive(Debug, Clone, Copy)]
 pub struct FilesizeFormatFilter {
@@ -127,6 +197,39 @@ const SI_PREFIXES: &[SiPrefix] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_filesize_bytes_clamps_negatives() {
+        assert_eq!(filesize_bytes(-1i8), 0);
+        assert_eq!(filesize_bytes(-1i16), 0);
+        assert_eq!(filesize_bytes(-1i32), 0);
+        assert_eq!(filesize_bytes(-1i64), 0);
+        assert_eq!(filesize_bytes(-1i128), 0);
+        assert_eq!(filesize_bytes(-1isize), 0);
+        assert_eq!(filesize_bytes(i64::MIN), 0);
+        assert_eq!(filesize_bytes(i128::MIN), 0);
+        assert_eq!(filesize_bytes(core::num::Wrapping(-4i64)), 0);
+        assert_eq!(filesize_bytes(core::num::NonZeroI64::new(-4).unwrap()), 0);
+
+        assert_eq!(filesize_bytes(0i32), 0);
+        assert_eq!(filesize_bytes(1024u64), 1024);
+        assert_eq!(filesize_bytes(1024usize), 1024);
+        assert_eq!(
+            filesize_bytes(i128::MAX),
+            u128::try_from(i128::MAX).unwrap()
+        );
+        assert_eq!(filesize_bytes(u128::MAX), u128::MAX);
+        assert_eq!(filesize_bytes(true), 1);
+        assert_eq!(filesize_bytes(false), 0);
+
+        assert_eq!(filesize_bytes(-1.5f32), 0);
+        assert_eq!(filesize_bytes(-1.5f64), 0);
+        assert_eq!(filesize_bytes(1.9f64), 1);
+        assert_eq!(filesize_bytes(f64::NEG_INFINITY), 0);
+        assert_eq!(filesize_bytes(f64::INFINITY), u128::MAX);
+        assert_eq!(filesize_bytes(f32::NAN), 0);
+        assert_eq!(filesize_bytes(f64::NAN), 0);
+    }
 
     #[test]
     #[cfg(feature = "alloc")]

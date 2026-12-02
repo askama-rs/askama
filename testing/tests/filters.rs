@@ -580,6 +580,48 @@ fn test_filesizeformat_with_precision() {
     assert_eq!(FileSizeFormatPrecision {}.render().unwrap(), "1.024 kB");
 }
 
+// Regression test for <https://github.com/askama-rs/askama/issues/811>.
+#[test]
+fn test_filesizeformat_negative() {
+    #[derive(Template)]
+    #[template(
+        source = r#"{{ signed | filesizeformat }}|{{ negative_float | filesizeformat }}|{{ positive | filesizeformat }}|{{ -1 | filesizeformat }}|{{ referenced | filesizeformat }}"#,
+        ext = "txt"
+    )]
+    struct S<'a> {
+        signed: i64,
+        negative_float: f64,
+        positive: i64,
+        referenced: &'a i128,
+    }
+
+    let referenced = -1i128;
+    assert_eq!(
+        S {
+            signed: -1,
+            negative_float: -1.0,
+            positive: 1024,
+            referenced: &referenced,
+        }
+        .render()
+        .unwrap(),
+        "0 B|0 B|1.02 kB|0 B|0 B"
+    );
+
+    let referenced = i128::MIN;
+    assert_eq!(
+        S {
+            signed: i64::MIN,
+            negative_float: f64::NEG_INFINITY,
+            positive: 0,
+            referenced: &referenced,
+        }
+        .render()
+        .unwrap(),
+        "0 B|0 B|0 B|0 B|0 B"
+    );
+}
+
 #[test]
 fn test_whitespace_around_filter_operator() {
     #[derive(Template)]

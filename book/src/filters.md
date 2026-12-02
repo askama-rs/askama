@@ -214,7 +214,8 @@ Escape &lt;&gt;&amp;
 
 <hr style="clear:both; border:0; border-bottom:1pt solid currentColor">
 
-Returns adequate string representation (in KB, ..) of number of bytes:
+Returns adequate string representation (in KB, ..) of number of bytes.
+Negative numbers are rendered as `0 B`.
 
 ```jinja
 {{ 1024 | filesizeformat }}

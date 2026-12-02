@@ -37,7 +37,7 @@ pub use self::escape::{
     AutoEscape, AutoEscaper, Escaper, Html, HtmlSafe, HtmlSafeOutput, MaybeSafe, Safe, Text,
     Unsafe, Writable, WriteWritable, e, escape, safe,
 };
-pub use self::humansize::filesizeformat;
+pub use self::humansize::{AsByteCount, filesize_bytes, filesizeformat};
 pub use self::indent::{AsIndent, indent};
 #[cfg(feature = "serde_json")]
 pub use self::json::{json, json_pretty};
