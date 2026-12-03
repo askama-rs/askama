@@ -70,7 +70,7 @@ const UMLAUTS: &str = "Grüße aus Köln, Zürich und Århus ÄÖÜ";
 const LOREM: &str = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Mauris consequat \
     tellus sit amet ornare fermentum. Etiam nec erat ante. In at metus a orci mollis scelerisque. \
     Sed eget ultrices turpis, at sollicitudin erat. Integer hendrerit nec magna quis venenatis. \
-    Vivamus non dolor hendrerit, vulputate velit sed, varius nunc. Quisque in pharetra mi. Sed \
+    Vivamus non dolor hendrerit, vulputate velit sed, various nunc. Quisque in pharetra mi. Sed \
     ullamcorper nibh malesuada commodo porttitor. Ut scelerisque sodales felis quis dignissim. \
     Morbi aliquam finibus justo, sit amet consectetur mauris efficitur sit amet. Donec posuere \
     turpis felis, eu lacinia magna accumsan quis. Fusce egestas lacus vel fermentum tincidunt. \
