@@ -220,16 +220,9 @@ fn check_if_let_chain() {
     compare(
         "{% if let Some(bla) = y && x && let Some(blob) = y %}{{bla}} {{blob}}{% endif %}",
         r#"if let Some(bla) = &self.y && askama::helpers::as_bool(&(self.x)) && let Some(blob) = &self.y {
-    match (
-        &(bla),
-        &(blob),
-    ) {
-        (__askama_expr0, __askama_expr2) => {
-            (&&&askama::filters::Writable(__askama_expr0)).askama_write(__askama_writer, __askama_values)?;
-            __askama_writer.write_str(" ")?;
-            (&&&askama::filters::Writable(__askama_expr2)).askama_write(__askama_writer, __askama_values)?;
-        }
-    }
+    (&&&askama::filters::Writable(&(bla))).askama_write(__askama_writer, __askama_values)?;
+    __askama_writer.write_str(" ")?;
+    (&&&askama::filters::Writable(&(blob))).askama_write(__askama_writer, __askama_values)?;
 }"#,
         &[],
         7,
@@ -243,16 +236,9 @@ fn check_if_let_chain() {
         r#"if let Some(bla) = &self.y && (bla == "x")
              && let Some(blob) = &self.z && (blob == "z")
 {
-    match (
-        &(bla),
-        &(blob),
-    ) {
-        (__askama_expr0, __askama_expr2) => {
-            (&&&askama::filters::Writable(__askama_expr0)).askama_write(__askama_writer, __askama_values)?;
-            __askama_writer.write_str(" ")?;
-            (&&&askama::filters::Writable(__askama_expr2)).askama_write(__askama_writer, __askama_values)?;
-        }
-    }
+    (&&&askama::filters::Writable(&(bla))).askama_write(__askama_writer, __askama_values)?;
+    __askama_writer.write_str(" ")?;
+    (&&&askama::filters::Writable(&(blob))).askama_write(__askama_writer, __askama_values)?;
 }"#,
         &[],
         7,
@@ -270,16 +256,9 @@ fn check_if_let_chain() {
     && askama::helpers::as_bool(&(self.w)) && let Some(z) = &self.z
     && (z == "z")
 {
-    match (
-        &(y),
-        &(z),
-    ) {
-        (__askama_expr0, __askama_expr2) => {
-            (&&&askama::filters::Writable(__askama_expr0)).askama_write(__askama_writer, __askama_values)?;
-            __askama_writer.write_str(" ")?;
-            (&&&askama::filters::Writable(__askama_expr2)).askama_write(__askama_writer, __askama_values)?;
-        }
-    }
+    (&&&askama::filters::Writable(&(y))).askama_write(__askama_writer, __askama_values)?;
+    __askama_writer.write_str(" ")?;
+    (&&&askama::filters::Writable(&(z))).askama_write(__askama_writer, __askama_values)?;
 }"#,
         &[],
         7,
@@ -295,16 +274,9 @@ fn check_if_let_chain() {
     && self.y == "x" && let Some(z) = &self.z
     && (z == "z")
 {
-    match (
-        &(y),
-        &(z),
-    ) {
-        (__askama_expr0, __askama_expr2) => {
-            (&&&askama::filters::Writable(__askama_expr0)).askama_write(__askama_writer, __askama_values)?;
-            __askama_writer.write_str(" ")?;
-            (&&&askama::filters::Writable(__askama_expr2)).askama_write(__askama_writer, __askama_values)?;
-        }
-    }
+    (&&&askama::filters::Writable(&(y))).askama_write(__askama_writer, __askama_values)?;
+    __askama_writer.write_str(" ")?;
+    (&&&askama::filters::Writable(&(z))).askama_write(__askama_writer, __askama_values)?;
 }"#,
         &[],
         7,
@@ -842,60 +814,42 @@ fn test_pluralize() {
     compare(
         r"{{dogs}} dog{{dogs|pluralize}}",
         r#"
-        match (
+            (&&&askama::filters::Writable(&(self.dogs))).askama_write(__askama_writer, __askama_values)?;
+            __askama_writer.write_str(" dog")?;
+            (&&&askama::filters::Writable(&(askama::filters::pluralize(
             &(self.dogs),
-            &(askama::filters::pluralize(
-                &(self.dogs),
-                askama::helpers::Empty,
-                askama::filters::Safe("s"),
-            )?),
-        ) {
-            (__askama_expr0, __askama_expr3) => {
-                (&&&askama::filters::Writable(__askama_expr0)).askama_write(__askama_writer, __askama_values)?;
-                __askama_writer.write_str(" dog")?;
-                (&&&askama::filters::Writable(__askama_expr3)).askama_write(__askama_writer, __askama_values)?;
-            }
-        }"#,
+            askama::helpers::Empty,
+            askama::filters::Safe("s"),
+        )?))).askama_write(__askama_writer, __askama_values)?;
+        "#,
         &[("dogs", "i8")],
         10,
     );
     compare(
         r#"{{dogs}} dog{{dogs|pluralize("go")}}"#,
         r#"
-        match (
+            (&&&askama::filters::Writable(&(self.dogs))).askama_write(__askama_writer, __askama_values)?;
+            __askama_writer.write_str(" dog")?;
+            (&&&askama::filters::Writable(&(askama::filters::pluralize(
             &(self.dogs),
-            &(askama::filters::pluralize(
-                &(self.dogs),
-                askama::filters::Safe("go"),
-                askama::filters::Safe("s"),
-            )?),
-        ) {
-            (__askama_expr0, __askama_expr3) => {
-                (&&&askama::filters::Writable(__askama_expr0)).askama_write(__askama_writer, __askama_values)?;
-                __askama_writer.write_str(" dog")?;
-                (&&&askama::filters::Writable(__askama_expr3)).askama_write(__askama_writer, __askama_values)?;
-            }
-        }"#,
+            askama::filters::Safe("go"),
+            askama::filters::Safe("s"),
+        )?))).askama_write(__askama_writer, __askama_values)?;
+        "#,
         &[("dogs", "i8")],
         10,
     );
     compare(
         r#"{{mice}} {{mice|pluralize("mouse", "mice")}}"#,
         r#"
-        match (
+            (&&&askama::filters::Writable(&(self.mice))).askama_write(__askama_writer, __askama_values)?;
+            __askama_writer.write_str(" ")?;
+            (&&&askama::filters::Writable(&(askama::filters::pluralize(
             &(self.mice),
-            &(askama::filters::pluralize(
-                &(self.mice),
-                askama::filters::Safe("mouse"),
-                askama::filters::Safe("mice"),
-            )?),
-        ) {
-            (__askama_expr0, __askama_expr2) => {
-                (&&&askama::filters::Writable(__askama_expr0)).askama_write(__askama_writer, __askama_values)?;
-                __askama_writer.write_str(" ")?;
-                (&&&askama::filters::Writable(__askama_expr2)).askama_write(__askama_writer, __askama_values)?;
-            }
-        }"#,
+            askama::filters::Safe("mouse"),
+            askama::filters::Safe("mice"),
+        )?))).askama_write(__askama_writer, __askama_values)?;
+        "#,
         &[("dogs", "i8")],
         7,
     );
@@ -988,16 +942,9 @@ fn test_concat() {
         r#"{{ "<" ~ a ~ "|" ~ b ~ '>' }}"#,
         r#"
             __askama_writer.write_str("<")?;
-            match (
-                &(self.a),
-                &(self.b),
-            ) {
-                (__askama_expr1, __askama_expr3) => {
-                    (&&&askama::filters::Writable(__askama_expr1)).askama_write(__askama_writer, __askama_values)?;
-                    __askama_writer.write_str("|")?;
-                    (&&&askama::filters::Writable(__askama_expr3)).askama_write(__askama_writer, __askama_values)?;
-                }
-            }
+            (&&&askama::filters::Writable(&(self.a))).askama_write(__askama_writer, __askama_values)?;
+            __askama_writer.write_str("|")?;
+            (&&&askama::filters::Writable(&(self.b))).askama_write(__askama_writer, __askama_values)?;
             __askama_writer.write_str(">")?;
         "#,
         &[("a", "&'static str"), ("b", "u32")],
@@ -1405,18 +1352,11 @@ fn test_flush_before_let() {
                 .askama_write(__askama_writer, __askama_values)?;
             __askama_writer.write_str("-")?;
             let old = self.c.replace(5);
-            match (
-                &(self.c.get()),
-                &(old),
-            ) {
-                (__askama_expr0, __askama_expr2) => {
-                    (&&&askama::filters::Writable(__askama_expr0))
-                        .askama_write(__askama_writer, __askama_values)?;
-                    __askama_writer.write_str("/")?;
-                    (&&&askama::filters::Writable(__askama_expr2))
-                        .askama_write(__askama_writer, __askama_values)?;
-                }
-            }
+            (&&&askama::filters::Writable(&(self.c.get())))
+                .askama_write(__askama_writer, __askama_values)?;
+            __askama_writer.write_str("/")?;
+            (&&&askama::filters::Writable(&(old)))
+                .askama_write(__askama_writer, __askama_values)?;
         "#,
         &[("c", "std::cell::Cell<u32>")],
         11,
