@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::collections::hash_map::Entry;
 use std::fmt::Debug;
 use std::mem;
 use std::ops::ControlFlow;
@@ -14,7 +13,6 @@ use parser::node::{
 use parser::{Expr, Ident, LetValueOrBlock, Node, Span, Target};
 use proc_macro2::TokenStream;
 use quote::quote_spanned;
-use rustc_hash::FxBuildHasher;
 use syn::Token;
 
 use super::{
@@ -23,7 +21,7 @@ use super::{
 use crate::generator::{LocalCallerMeta, Writable, helpers, logic_op};
 use crate::heritage::{Context, Heritage};
 use crate::integration::{Buffer, string_escape};
-use crate::{CompileError, FileInfo, HashMap, SizeHint, fmt_left, fmt_right, quote_into};
+use crate::{CompileError, FileInfo, SizeHint, fmt_left, fmt_right, quote_into};
 
 impl<'a> Generator<'a, '_> {
     pub(super) fn impl_template_inner(
@@ -1691,65 +1689,16 @@ impl<'a> Generator<'a, '_> {
     ) -> Result<SizeHint, CompileError> {
         let mut size_hint = SizeHint::EMPTY;
         let items = mem::take(&mut self.buf_writable.buf);
-        let mut it = items.iter().enumerate().peekable();
+        let var_writer = crate::var_writer();
+        let var_values = crate::var_values();
 
-        let Some((_, start)) = it.peek() else {
-            return Ok(SizeHint::EMPTY);
-        };
-        let start_span = match start {
-            Writable::Lit { span, .. } => *span,
-            Writable::Expr(v) => v.span(),
-        };
-
-        if let Some(&(_, &Writable::Lit { span: lit_span, .. })) = it.peek() {
-            let mut literal = String::new();
-
-            while let Some((_, Writable::Lit { value, .. })) = it.peek() {
-                size_hint += value.len();
-                string_escape(&mut literal, value);
-                it.next();
-            }
-            let span = ctx.span_for_node(lit_span);
-            buf.write_str_lit(literal, span);
-        }
-        if it.peek().is_none() {
-            return Ok(size_hint);
-        }
-
-        let mut targets = Buffer::new();
-        let mut lines = Buffer::new();
-        let mut expr_cache =
-            HashMap::with_capacity_and_hasher(self.buf_writable.len(), FxBuildHasher);
-        // the `last_line` contains any sequence of trailing simple `writer.write_str()` calls
-        let mut trailing_simple_lines = Vec::new();
-
-        let mut matched_expr_buf = Buffer::new();
-        let mut single_expr = None;
-        let mut nb_written_exprs = 0_usize;
-        let mut lines_has_literals = false;
-        while let Some((idx, s)) = it.next() {
-            match s {
+        for item in &items {
+            match item {
                 Writable::Lit { value, span } => {
-                    let mut items = vec![(value, *span)];
-                    while let Some((_, Writable::Lit { value, span })) = it.peek() {
-                        items.push((value, *span));
-                        it.next();
-                    }
-                    if it.peek().is_some() {
-                        let mut literal = String::new();
-                        let span = ctx.span_for_node(items[0].1);
-                        for (value, _) in items {
-                            size_hint += value.len();
-                            string_escape(&mut literal, value);
-                        }
-                        lines.write_str_lit(literal, span);
-                        // This is the only case where literals are written into `lines` which is
-                        // the shared buffer with expressions.
-                        lines_has_literals = true;
-                    } else {
-                        trailing_simple_lines = items;
-                        break;
-                    }
+                    size_hint += value.len();
+                    let mut literal = String::new();
+                    string_escape(&mut literal, value);
+                    buf.write_str_lit(literal, ctx.span_for_node(*span));
                 }
                 Writable::Expr(s) => {
                     size_hint += 3;
@@ -1762,97 +1711,12 @@ impl<'a> Generator<'a, '_> {
                             self.auto_escape(expr_buf.into_token_stream(), span)
                         }
                     };
-
-                    let (id, entry);
-                    let id = if is_cacheable(s) {
-                        match expr_cache.entry(expr.to_string()) {
-                            Entry::Occupied(e) => {
-                                entry = e;
-                                entry.get()
-                            }
-                            Entry::Vacant(entry) => {
-                                let id = &*entry.insert(crate::var_expr_n(idx, span));
-                                quote_into!(&mut matched_expr_buf, span, { &(#expr), });
-                                quote_into!(&mut targets, span, { #id, });
-                                id
-                            }
-                        }
-                    } else {
-                        quote_into!(&mut matched_expr_buf, span, { &(#expr), });
-                        id = crate::var_expr_n(idx, span);
-                        quote_into!(&mut targets, span, { #id, });
-                        &id
-                    };
-
-                    let var_writer = crate::var_writer();
-                    let var_values = crate::var_values();
-                    quote_into!(&mut lines, span, {
-                        (&&&askama::filters::Writable(#id)).askama_write(#var_writer, #var_values)?;
+                    quote_into!(buf, span, {
+                        (&&&askama::filters::Writable(&(#expr)))
+                            .askama_write(#var_writer, #var_values)?;
                     });
-                    nb_written_exprs += 1;
-                    single_expr = Some((expr, span));
                 }
             }
-        }
-        if nb_written_exprs == 1
-            && !lines_has_literals
-            && let Some((expr, span)) = single_expr
-        {
-            // If we only have one expression, no need to wrap it into a `match`.
-            let var_writer = crate::var_writer();
-            let var_values = crate::var_values();
-            quote_into!(buf, span, {
-                (&&&askama::filters::Writable(&(#expr))).askama_write(#var_writer, #var_values)?;
-            });
-        } else {
-            // FIXME maybe: If we have code like:
-            //
-            // ```
-            // use std::cell::Cell;
-            // use std::fmt;
-            //
-            // #[derive(Template)]
-            // #[template(source = "{{ self.show() }} {{ self.bump() }}", ext = "txt")]
-            // struct LazyThenBump {
-            //     counter: Cell<u32>
-            // }
-            //
-            // impl LazyThenBump {
-            //     fn show(&self) -> Show<'_> { Show(&self.counter) }
-            //     fn bump(&self) -> u32 { self.counter.set(self.counter.get() + 1); self.counter.get() }
-            // }
-            //
-            // struct Show<'a>(&'a Cell<u32>);
-            // impl fmt::Display for Show<'_> {
-            //     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            //         write!(f, "{}", self.0.get())
-            //     }
-            // }
-            //
-            // fn main() {
-            //     println!("--> {}", LazyThenBump { counter: Cell::new(0) }.render().unwrap());
-            // }
-            // ```
-            //
-            // We will get "1 1" instead of "0 1" because both are evaluated at once. Is it an issue
-            // or not?
-            quote_into!(buf, ctx.span_for_node(start_span), {
-                match (#matched_expr_buf) {
-                    (#targets) => {
-                        #lines
-                    }
-                }
-            });
-        }
-
-        if !trailing_simple_lines.is_empty() {
-            let mut literal = String::new();
-            let span = ctx.span_for_node(trailing_simple_lines[0].1);
-            for (value, _) in trailing_simple_lines {
-                size_hint += value.len();
-                string_escape(&mut literal, value);
-            }
-            buf.write_str_lit(literal, span);
         }
 
         Ok(size_hint)
@@ -2110,59 +1974,6 @@ pub(crate) enum AstLevel {
     Top,
     Block,
     Nested,
-}
-
-/// Returns `true` if the outcome of this expression may be used multiple times in the same
-/// `write!()` call, without evaluating the expression again, i.e. the expression should be
-/// side-effect free.
-fn is_cacheable(expr: &Expr<'_>) -> bool {
-    match expr {
-        // Literals are the definition of pure:
-        Expr::BoolLit { .. } => true,
-        Expr::NumLit { .. } => true,
-        Expr::StrLit { .. } => true,
-        Expr::CharLit { .. } => true,
-        // fmt::Display should have no effects:
-        Expr::Var { .. } => true,
-        Expr::Path { .. } => true,
-        // Check recursively:
-        Expr::Array { elems, .. } => elems.iter().all(|arg| is_cacheable(arg)),
-        Expr::ArrayRepeat { value, repeat, .. } => is_cacheable(value) && is_cacheable(repeat),
-        Expr::AssociatedItem { parent_item, .. } => is_cacheable(parent_item),
-        Expr::Index {
-            parent_item, index, ..
-        } => is_cacheable(parent_item) && is_cacheable(index),
-        Expr::Filter { inner, .. } => inner.arguments.iter().all(|arg| is_cacheable(arg)),
-        Expr::Unary { expr, .. } => is_cacheable(expr),
-        Expr::BinOp { inner, .. } => is_cacheable(&inner.lhs) && is_cacheable(&inner.rhs),
-        Expr::IsDefined { .. } | Expr::IsNotDefined { .. } => true,
-        Expr::Range { inner, .. } => {
-            inner.lhs.as_ref().is_none_or(|arg| is_cacheable(arg))
-                && inner.rhs.as_ref().is_none_or(|arg| is_cacheable(arg))
-        }
-        Expr::Group { elem, .. } => is_cacheable(elem),
-        Expr::Tuple { elems, .. } => elems.iter().all(|arg| is_cacheable(arg)),
-        Expr::NamedArgument { value, .. } => is_cacheable(value),
-        Expr::As { lhs, .. } => is_cacheable(lhs),
-        Expr::Try { expr, .. } => is_cacheable(expr),
-        Expr::Concat { exprs, .. } => exprs.iter().all(|arg| is_cacheable(arg)),
-        // Doesn't make sense in this context.
-        Expr::LetCond { .. } => false,
-        // We have too little information to tell if the expression is pure:
-        Expr::Call { .. } => false,
-        Expr::Struct { inner, .. } => {
-            inner.base.is_none()
-                && inner
-                    .fields
-                    .iter()
-                    .filter_map(|field| field.value.as_ref())
-                    .all(|value| is_cacheable(value))
-        }
-        Expr::RustMacro { .. } => false,
-        // Should never be encountered:
-        Expr::FilterSource(_) => unreachable!("FilterSource in expression?"),
-        Expr::ArgumentPlaceholder(_) => unreachable!("ExpressionPlaceholder in expression?"),
-    }
 }
 
 /// What a loop body reads of its loop item `ident`, i.e. of `loop.*`.

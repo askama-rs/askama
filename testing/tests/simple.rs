@@ -667,10 +667,71 @@ fn test_single_expr_with_text() {
     check!(r#"a{{ "<" }}{{ x }}{{ '>' }}b"#, "a<1>b");
     check!("{% if true %}a{{ x }}b{% endif %}c", "a1bc");
     check!("{% for i in 0..2 %}[{{ i }}]{% endfor %}", "[0][1]");
-    // The same expression twice: only evaluated once, but written twice.
+    // The same expression twice.
     check!("a{{ x }}-{{ x }}b", "a1-1b");
     check!("a{{ self.f() }}-{{ self.f() }}b", "a2-2b");
     // Multiple expressions.
     check!("a{{ x }}b{{ y }}c", "a1byc");
     check!(r#"{{ x }}{{ "-" }}{{ y }}"#, "1-y");
+}
+
+// This test ensures that each expression is evaluated one after the other.
+// Regression test for <https://github.com/askama-rs/askama/issues/816>.
+#[test]
+fn test_evaluation_order() {
+    use std::cell::Cell;
+    use std::fmt;
+
+    // Displays the counter's value at the moment it is written, not when it is created.
+    struct Show<'a>(&'a Cell<u32>);
+
+    impl fmt::Display for Show<'_> {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "{}", self.0.get())
+        }
+    }
+
+    #[derive(Template)]
+    #[template(
+        source = "{{ self.show() }} {{ self.bump() }} {{ self.show() }}",
+        ext = "txt"
+    )]
+    struct LazyThenBump {
+        counter: Cell<u32>,
+    }
+
+    impl LazyThenBump {
+        fn show(&self) -> Show<'_> {
+            Show(&self.counter)
+        }
+
+        fn bump(&self) -> u32 {
+            self.counter.set(self.counter.get() + 1);
+            self.counter.get()
+        }
+    }
+
+    let t = LazyThenBump {
+        counter: Cell::new(0),
+    };
+    assert_eq!(t.render().unwrap(), "0 1 1");
+}
+
+// Same as `test_evaluation_order`, but with the `join` filter because the `join`
+// filter uses a `Cell` internally. So without the fix for
+// <https://github.com/askama-rs/askama/issues/816>, only half of the content is
+// generated.
+#[test]
+fn test_same_join_expression_twice() {
+    #[derive(Template)]
+    #[template(
+        source = r#"{{ values|join(",") }} {{ values|join(",") }}"#,
+        ext = "txt"
+    )]
+    struct JoinTwice {
+        values: Vec<u32>,
+    }
+
+    let t = JoinTwice { values: vec![1, 2] };
+    assert_eq!(t.render().unwrap(), "1,2 1,2");
 }
