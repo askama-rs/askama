@@ -884,17 +884,19 @@ impl<'a> Generator<'a, '_> {
         &mut self,
         ctx: &Context<'a>,
         buf: &mut Buffer,
-        i: &'a Include<'_>,
+        include: &'a Include<'_>,
         render_for: RenderFor,
     ) -> Result<SizeHint, CompileError> {
-        self.flush_ws(i.ws);
+        self.flush_ws(include.ws);
         let mut size_hint = self.write_buf_writable(ctx, buf)?;
-        let file_info = ctx.path.map(|path| FileInfo::of(i.span, path, ctx.parsed));
+        let file_info = ctx
+            .path
+            .map(|path| FileInfo::of(include.span, path, ctx.parsed));
         let path = self.input.config.find_template(
-            i.path,
+            include.path,
             Some(ctx.path.unwrap_or(self.input.path.as_ref())),
             file_info,
-            Some(ctx.span_for_node(i.span)),
+            Some(ctx.span_for_node(include.span)),
         )?;
 
         // We clone the context of the child in order to preserve their macros and imports.
@@ -926,7 +928,7 @@ impl<'a> Generator<'a, '_> {
         if let Some(Ident {
             name: block,
             span: block_span,
-        }) = i.block
+        }) = include.block
         {
             // `{% include "..." block name %}` renders only that block, the way it renders in
             // the included template, `super()` and nested blocks included.
@@ -938,7 +940,7 @@ impl<'a> Generator<'a, '_> {
                     format_args!(
                         "cannot find block `{}` in `{}`",
                         block.escape_debug(),
-                        i.path.escape_debug(),
+                        include.path.escape_debug(),
                     ),
                     block_span,
                 ));
@@ -975,7 +977,7 @@ impl<'a> Generator<'a, '_> {
             })?;
         }
 
-        self.prepare_ws(i.ws);
+        self.prepare_ws(include.ws);
 
         Ok(size_hint)
     }
