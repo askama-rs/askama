@@ -1271,6 +1271,42 @@ pub enum LetValueOrBlock<'a> {
     Block { nodes: Vec<Box<Node<'a>>>, ws: Ws },
 }
 
+fn ty_after_colon<'a: 'l, 'l>()
+-> impl ModalParser<InputStream<'a, 'l>, TyGenerics<'a>, ErrorContext> {
+    preceded(
+        ':',
+        ws(|i: &mut _| {
+            let start = *i;
+            TyGenerics::parse(i).or_else(|_| cut_error!("expected a type after `:`", start))
+        }),
+    )
+}
+
+fn expr_after_equal_sign<'a: 'l, 'l>(
+    keyword: &'static str,
+) -> impl ModalParser<InputStream<'a, 'l>, Option<Box<Expr<'a>>>, ErrorContext> {
+    preceded(
+        ws('='),
+        cut_node(
+            Some(keyword),
+            ws(|i: &mut _| {
+                let start = *i;
+                Expr::parse(i, false)
+                    .or_else(|err| {
+                        // If this is an "unsure", then we know whatever came after
+                        // isn't a valid expression.
+                        if matches!(err, ParseErr::Backtrack(_)) {
+                            cut_error!("expected an expression after `=`", start)
+                        } else {
+                            Err(err)
+                        }
+                    })
+                    .map(Some)
+            }),
+        ),
+    )
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Let<'a> {
     pub ws: Ws,
@@ -1310,37 +1346,8 @@ impl<'a: 'l, 'l> Let<'a> {
             Some("let"),
             (
                 ws(Target::parse.with_span()),
-                opt(preceded(
-                    ':',
-                    ws(|i: &mut _| {
-                        let start = *i;
-                        TyGenerics::parse(i)
-                            .or_else(|_| cut_error!("expected a type after `:`", start))
-                    }),
-                )),
-                alt((
-                    preceded(
-                        ws('='),
-                        cut_node(
-                            Some("let"),
-                            ws(|i: &mut _| {
-                                let start = *i;
-                                Expr::parse(i, false)
-                                    .or_else(|err| {
-                                        // If this is an "unsure", then we know whatever came after
-                                        // isn't a valid expression.
-                                        if matches!(err, ParseErr::Backtrack(_)) {
-                                            cut_error!("expected an expression after `=`", start)
-                                        } else {
-                                            Err(err)
-                                        }
-                                    })
-                                    .map(Some)
-                            }),
-                        ),
-                    ),
-                    no_compound,
-                )),
+                opt(ty_after_colon()),
+                alt((expr_after_equal_sign("let"), no_compound)),
                 opt(Whitespace::parse),
             ),
         )
