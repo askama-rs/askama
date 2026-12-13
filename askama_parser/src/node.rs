@@ -1271,6 +1271,42 @@ pub enum LetValueOrBlock<'a> {
     Block { nodes: Vec<Box<Node<'a>>>, ws: Ws },
 }
 
+fn ty_after_colon<'a: 'l, 'l>()
+-> impl ModalParser<InputStream<'a, 'l>, TyGenerics<'a>, ErrorContext> {
+    preceded(
+        ':',
+        ws(|i: &mut _| {
+            let start = *i;
+            TyGenerics::parse(i).or_else(|_| cut_error!("expected a type after `:`", start))
+        }),
+    )
+}
+
+fn expr_after_equal_sign<'a: 'l, 'l>(
+    keyword: &'static str,
+) -> impl ModalParser<InputStream<'a, 'l>, Option<Box<Expr<'a>>>, ErrorContext> {
+    preceded(
+        ws('='),
+        cut_node(
+            Some(keyword),
+            ws(|i: &mut _| {
+                let start = *i;
+                Expr::parse(i, false)
+                    .or_else(|err| {
+                        // If this is an "unsure", then we know whatever came after
+                        // isn't a valid expression.
+                        if matches!(err, ParseErr::Backtrack(_)) {
+                            cut_error!("expected an expression after `=`", start)
+                        } else {
+                            Err(err)
+                        }
+                    })
+                    .map(Some)
+            }),
+        ),
+    )
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Let<'a> {
     pub ws: Ws,
@@ -1310,37 +1346,8 @@ impl<'a: 'l, 'l> Let<'a> {
             Some("let"),
             (
                 ws(Target::parse.with_span()),
-                opt(preceded(
-                    ':',
-                    ws(|i: &mut _| {
-                        let start = *i;
-                        TyGenerics::parse(i)
-                            .or_else(|_| cut_error!("expected a type after `:`", start))
-                    }),
-                )),
-                alt((
-                    preceded(
-                        ws('='),
-                        cut_node(
-                            Some("let"),
-                            ws(|i: &mut _| {
-                                let start = *i;
-                                Expr::parse(i, false)
-                                    .or_else(|err| {
-                                        // If this is an "unsure", then we know whatever came after
-                                        // isn't a valid expression.
-                                        if matches!(err, ParseErr::Backtrack(_)) {
-                                            cut_error!("expected an expression after `=`", start)
-                                        } else {
-                                            Err(err)
-                                        }
-                                    })
-                                    .map(Some)
-                            }),
-                        ),
-                    ),
-                    no_compound,
-                )),
+                opt(ty_after_colon()),
+                alt((expr_after_equal_sign("let"), no_compound)),
                 opt(Whitespace::parse),
             ),
         )
@@ -1575,31 +1582,100 @@ pub struct Include<'a> {
     pub path: &'a str,
     /// The block to render instead of the whole template, from `{% include "..." block name %}`.
     pub block: Option<Ident<'a>>,
+    /// Like `django`'s jinja, you can pass variables using `with`.
+    pub with_variables: Vec<WithVariable<'a>>,
     pub span: Span,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct WithVariable<'a> {
+    pub var: Ident<'a>,
+    pub ty: Option<TyGenerics<'a>>,
+    pub val: Box<Expr<'a>>,
+}
+
+enum IncludeArg<'a> {
+    Block(Ident<'a>),
+    With(WithVariable<'a>),
+}
+
+impl<'a: 'l, 'l> IncludeArg<'a> {
+    /// Parses one argument of `include`: either `block name` or `with var[: type] = expr`.
+    fn parse(i: &mut InputStream<'a, 'l>) -> ParseResult<'a, Self> {
+        let block = preceded(
+            ws(keyword("block")),
+            cut_node(Some("include"), ws(identifier.with_span())),
+        )
+        .map(|(name, span)| {
+            Self::Block(Ident {
+                name,
+                span: span.into(),
+            })
+        });
+
+        let with_variable = (
+            ws(identifier.with_span()),
+            opt(ty_after_colon()),
+            expr_after_equal_sign("include"),
+        )
+            .map(|((name, span), ty, val)| WithVariable {
+                var: Ident {
+                    name,
+                    span: span.into(),
+                },
+                ty,
+                // `expr_after_equal_sign` always returns `Some` on success.
+                val: val.unwrap(),
+            });
+        let with = preceded(
+            ws(keyword("with")),
+            cut_node(Some("include"), with_variable),
+        )
+        .map(Self::With);
+
+        alt((block, with)).parse_next(i)
+    }
 }
 
 impl<'a: 'l, 'l> Include<'a> {
     fn parse(i: &mut InputStream<'a, 'l>) -> ParseResult<'a, Box<Node<'a>>> {
-        let mut p = (
+        let (pws, span, path) = (
             opt(Whitespace::parse),
             ws(keyword("include").span()),
-            cut_node(
-                Some("include"),
-                (
-                    ws(str_lit_without_prefix),
-                    opt(preceded(ws(keyword("block")), ws(identifier.with_span()))),
-                    opt(Whitespace::parse),
-                ),
-            ),
-        );
-        let (pws, span, (path, block, nws)) = p.parse_next(i)?;
+            cut_node(Some("include"), ws(str_lit_without_prefix)),
+        )
+            .parse_next(i)?;
+
+        let mut block = None;
+        let mut with_variables: Vec<WithVariable<'a>> = Vec::new();
+        while let Some((arg, arg_span)) = opt(ws(IncludeArg::parse.with_span())).parse_next(i)? {
+            match arg {
+                IncludeArg::Block(ident) => {
+                    if block.replace(ident).is_some() {
+                        return cut_error!("`block` is present more than once", arg_span);
+                    }
+                }
+                IncludeArg::With(var) => {
+                    if with_variables.iter().any(|v| v.var.name == var.var.name) {
+                        return cut_error!(
+                            format!(
+                                "`{}` is passed more than once to `with`",
+                                var.var.name.escape_debug(),
+                            ),
+                            var.var.span,
+                        );
+                    }
+                    with_variables.push(var);
+                }
+            }
+        }
+
+        let nws = opt(Whitespace::parse).parse_next(i)?;
         Ok(Box::new(Node::Include(Self {
             ws: Ws(pws, nws),
             path,
-            block: block.map(|(name, span)| Ident {
-                name,
-                span: span.into(),
-            }),
+            block,
+            with_variables,
             span: span.into(),
         })))
     }

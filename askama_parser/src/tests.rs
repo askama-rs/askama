@@ -1691,6 +1691,7 @@ fn test_include() {
             ws: Ws(None, None),
             path: "a.html",
             block: None,
+            with_variables: Vec::new(),
             span: Span::new(3..10),
         }))],
     );
@@ -1706,6 +1707,7 @@ fn test_include() {
                 name: "b_1",
                 span: Span::new(27..30)
             }),
+            with_variables: Vec::new(),
             span: Span::new(4..11),
         }))],
     );
@@ -2795,4 +2797,94 @@ fn test_infix_nesting_limit() {
         " * a".repeat(64),
         "|f".repeat(64)
     )));
+}
+
+#[test]
+fn test_include_with() {
+    let syntax = Syntax::default();
+
+    let src = r#"{% include "a.html" with x = 12 %}"#;
+    let ast = Ast::from_str(src, None, &syntax).unwrap();
+    let Node::Include(Include {
+        block: None,
+        with_variables,
+        ..
+    }) = &*ast.nodes()[0]
+    else {
+        unreachable!();
+    };
+    assert_eq!(with_variables.len(), 1);
+    assert_eq!(with_variables[0].var.name, "x");
+    assert_eq!(with_variables[0].var.span.as_infix_of(src), Some("x"));
+    assert!(with_variables[0].ty.is_none());
+
+    let src = r#"{% include "a.html" with x: u32 = 12 with y = "a" %}"#;
+    let ast = Ast::from_str(src, None, &syntax).unwrap();
+    let Node::Include(Include { with_variables, .. }) = &*ast.nodes()[0] else {
+        unreachable!();
+    };
+    assert_eq!(with_variables.len(), 2);
+    assert_eq!(with_variables[0].var.name, "x");
+    assert!(with_variables[0].ty.is_some());
+    assert_eq!(with_variables[1].var.name, "y");
+    assert!(with_variables[1].ty.is_none());
+
+    // `block` and `with` can be used together, in any order.
+    for src in [
+        r#"{% include "a.html" block b with x = 12 with y = 1 %}"#,
+        r#"{% include "a.html" with x = 12 block b with y = 1 %}"#,
+        r#"{% include "a.html" with x = 12 with y = 1 block b %}"#,
+    ] {
+        let ast = Ast::from_str(src, None, &syntax).unwrap();
+        let Node::Include(Include {
+            block: Some(block),
+            with_variables,
+            ..
+        }) = &*ast.nodes()[0]
+        else {
+            panic!("{src:?} should have both `block` and `with`");
+        };
+        assert_eq!(block.name, "b");
+        assert_eq!(with_variables.len(), 2);
+        assert_eq!(with_variables[0].var.name, "x");
+        assert_eq!(with_variables[1].var.name, "y");
+    }
+
+    for src in [
+        r#"{% include "a.html" with %}"#,
+        r#"{% include "a.html" with x %}"#,
+        r#"{% include "a.html" with x = %}"#,
+        r#"{% include "a.html" with x: = 12 %}"#,
+        // `with` is required before each variable.
+        r#"{% include "a.html" with x = 12, y = 1 %}"#,
+        r#"{% include "a.html" with x = 12 y = 1 %}"#,
+        r#"{% include "a.html" with x = 12 with %}"#,
+        r#"{% include "a.html" with x = 12 with x = 1 %}"#,
+        r#"{% include "a.html" block a block b %}"#,
+        r#"{% include "a.html" block a with x = 1 block b %}"#,
+    ] {
+        assert!(
+            Ast::from_str(src, None, &syntax).is_err(),
+            "{src:?} should fail"
+        );
+    }
+
+    let err = Ast::from_str(
+        r#"{% include "a.html" with x = 12 with y = 2 with x = 1 %}"#,
+        None,
+        &syntax,
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("`x` is passed more than once to `with`"),
+        "{err}"
+    );
+    let err =
+        Ast::from_str(r#"{% include "a.html" block a block b %}"#, None, &syntax).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("`block` is present more than once"),
+        "{err}"
+    );
 }
