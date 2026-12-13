@@ -1,0 +1,31 @@
+error: `title` is passed more than once to `with`
+ --> <source attribute>:1:64
+       "title = \"b\" %}"
+ --> tests/ui/include-with.rs:6:14
+  |
+6 |     source = r#"{% include "include-with.html" with title = "a" with n = 1 with title = "b" %}"#
+  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: unexpected character `,`
+ --> <source attribute>:1:47
+       ", n = 1 %}"
+  --> tests/ui/include-with.rs:13:14
+   |
+13 |     source = r#"{% include "include-with.html" with title = "a", n = 1 %}"#
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: expected an expression after `=`
+ --> <source attribute>:1:40
+       "%}"
+  --> tests/ui/include-with.rs:18:35
+   |
+18 | #[template(ext = "html", source = r#"{% include "include-with.html" with n = %}"#)]
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `block` is present more than once
+ --> <source attribute>:1:45
+       "block b with value = 1 %}"
+  --> tests/ui/include-with.rs:24:14
+   |
+24 |     source = r#"{% include "include-block-page.html" block a block b with value = 1 %}"#
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

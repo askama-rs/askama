@@ -379,3 +379,231 @@ fn test_include_block_in_child_template() {
         "<html>\n<head></head>\n<body>\n<h1>Home</h1>\n\n</body>\n</html>"
     );
 }
+
+#[test]
+fn test_include_with() {
+    #[derive(Template)]
+    #[template(
+        source = r#"{% include "include-with.html" with title = "a" with n = 1 %}"#,
+        ext = "html"
+    )]
+    struct Basic;
+
+    assert_eq!(Basic.render().unwrap(), "[a: 1]");
+}
+
+#[test]
+fn test_include_with_typed() {
+    #[derive(Template)]
+    #[template(
+        source = r#"{% include "include-with.html" with title: str = "a" with n: u32 = 1 %}"#,
+        ext = "html"
+    )]
+    struct Typed;
+
+    assert_eq!(Typed.render().unwrap(), "[a: 1]");
+}
+
+// The same template can be included several times with different values, and even with values
+// of different types.
+#[test]
+fn test_include_with_same_template_twice() {
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- include "include-with.html" with title = "a" with n = 1 %}
+{%- include "include-with.html" with title = "b" with n = "two" %}"#,
+        ext = "html"
+    )]
+    struct Twice;
+
+    assert_eq!(Twice.render().unwrap(), "[a: 1][b: two]");
+}
+
+#[test]
+fn test_include_with_order_does_not_matter() {
+    #[derive(Template)]
+    #[template(
+        source = r#"{% include "include-with.html" with n = 1 with title = "a" %}"#,
+        ext = "html"
+    )]
+    struct Reordered;
+
+    assert_eq!(Reordered.render().unwrap(), "[a: 1]");
+}
+
+// Variables that are not passed with `with` are still looked up in the including template.
+#[test]
+fn test_include_with_and_parent_variables() {
+    #[derive(Template)]
+    #[template(
+        source = r#"{% let n = 3 %}{% include "include-with.html" with title = "a" %}"#,
+        ext = "html"
+    )]
+    struct ParentLocal;
+
+    assert_eq!(ParentLocal.render().unwrap(), "[a: 3]");
+
+    #[derive(Template)]
+    #[template(
+        source = r#"{% include "include-with.html" with n = 4 %}"#,
+        ext = "html"
+    )]
+    struct ParentField<'a> {
+        title: &'a str,
+    }
+
+    assert_eq!(
+        ParentField { title: "field" }.render().unwrap(),
+        "[field: 4]"
+    );
+}
+
+// The values are evaluated in the including template, so they can use its variables, including
+// one with the same name as the variable being declared.
+#[test]
+fn test_include_with_values_use_parent_scope() {
+    #[derive(Template)]
+    #[template(
+        source = r#"{% let x = 5 %}{% include "include-with.html" with title = name with n = x + 1 %}"#,
+        ext = "html"
+    )]
+    struct Expr<'a> {
+        name: &'a str,
+    }
+
+    assert_eq!(Expr { name: "e" }.render().unwrap(), "[e: 6]");
+
+    #[derive(Template)]
+    #[template(
+        source = r#"{% let n = 1 %}{% include "include-with.html" with title = "s" with n = n + 1 %}"#,
+        ext = "html"
+    )]
+    struct SameName;
+
+    assert_eq!(SameName.render().unwrap(), "[s: 2]");
+}
+
+// A `with` variable shadows a field of the same name, only inside the included template.
+#[test]
+fn test_include_with_shadows_field() {
+    #[derive(Template)]
+    #[template(
+        source = r#"{{ title }}{% include "include-with.html" with title = "inner" with n = 1 %}{{ title }}"#,
+        ext = "html"
+    )]
+    struct Shadow<'a> {
+        title: &'a str,
+    }
+
+    assert_eq!(
+        Shadow { title: "outer" }.render().unwrap(),
+        "outer[inner: 1]outer"
+    );
+}
+
+// A `with` variable must not leak into the including template after the `include`.
+#[test]
+fn test_include_with_does_not_leak() {
+    #[derive(Template)]
+    #[template(
+        source = r#"{% let n = 1 %}{% include "include-with.html" with title = "a" with n = 2 %}{{ n }}"#,
+        ext = "html"
+    )]
+    struct NoLeak;
+
+    assert_eq!(NoLeak.render().unwrap(), "[a: 2]1");
+
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- let n = 1 %}
+{%- include "include-with.html" with title = "a" with n = 2 %}
+{%- include "include-with.html" with title = "b" %}"#,
+        ext = "html"
+    )]
+    struct NoLeakIntoNextInclude;
+
+    assert_eq!(NoLeakIntoNextInclude.render().unwrap(), "[a: 2][b: 1]");
+}
+
+// Values that are not `Copy` must not be moved.
+#[test]
+fn test_include_with_non_copy_values() {
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- include "include-with.html" with title = name with n = name.len() %}
+{%- include "include-with.html" with title = name.to_uppercase() with n = 0 %}
+{{- name }}"#,
+        ext = "html"
+    )]
+    struct NonCopy {
+        name: String,
+    }
+
+    assert_eq!(
+        NonCopy {
+            name: "abc".to_owned()
+        }
+        .render()
+        .unwrap(),
+        "[abc: 3][ABC: 0]abc"
+    );
+}
+
+#[test]
+fn test_include_with_in_loop() {
+    #[derive(Template)]
+    #[template(
+        source = r#"{% for (i, s) in strs.iter().enumerate() %}{% include "include-with.html" with title = s with n = i %}{% endfor %}"#,
+        ext = "html"
+    )]
+    struct Loop<'a> {
+        strs: &'a [&'a str],
+    }
+
+    assert_eq!(Loop { strs: &["a", "b"] }.render().unwrap(), "[a: 0][b: 1]");
+}
+
+// An included template can pass its `with` variables along to another `include`.
+#[test]
+fn test_include_with_nested() {
+    #[derive(Template)]
+    #[template(
+        source = r#"{% include "include-with-nested.html" with outer = "o" with n = 1 %}"#,
+        ext = "html"
+    )]
+    struct Nested;
+
+    assert_eq!(Nested.render().unwrap(), "o<[o: 2]>");
+}
+
+#[test]
+fn test_include_with_and_block() {
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- include "include-block-page.html" block value with value = 3 %}
+{%- include "include-block-page.html" with length = 4 block length %}"#,
+        ext = "html"
+    )]
+    struct WithBlock;
+
+    assert_eq!(
+        WithBlock.render().unwrap(),
+        "\n<p>Value: 3</p>\n<p>Length: 4</p>"
+    );
+}
+
+#[test]
+fn test_include_with_ws() {
+    #[derive(Template)]
+    #[template(
+        source = r#"<b> {%- include "include-with.html" with title = "a" with n = 1 -%} </b>"#,
+        ext = "html"
+    )]
+    struct Ws;
+
+    assert_eq!(Ws.render().unwrap(), "<b>[a: 1]</b>");
+}
