@@ -5,11 +5,11 @@ version: 2
 build:
   os: ubuntu-lts-latest
   tools:
-    python: "3.12"
+    python: "3.14"
   commands:
     # Install a current version of rust
-    - asdf install rust 1.88.0
-    - asdf global rust 1.88.0
+    - asdf install rust 1.100.0
+    - asdf global rust 1.100.0
 
     # Install mdbook.
     - cargo install mdbook
