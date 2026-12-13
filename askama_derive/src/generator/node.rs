@@ -892,11 +892,12 @@ impl<'a> Generator<'a, '_> {
         let file_info = ctx
             .path
             .map(|path| FileInfo::of(include.span, path, ctx.parsed));
+        let include_span = ctx.span_for_node(include.span);
         let path = self.input.config.find_template(
             include.path,
             Some(ctx.path.unwrap_or(self.input.path.as_ref())),
             file_info,
-            Some(ctx.span_for_node(include.span)),
+            Some(include_span),
         )?;
 
         // We clone the context of the child in order to preserve their macros and imports.
@@ -925,6 +926,18 @@ impl<'a> Generator<'a, '_> {
             None => child_ctx,
         };
 
+        let mut with_args = helpers::ArgBindings::default();
+        for var in &include.with_variables {
+            let span = ctx.span_for_node(var.var.span);
+            with_args.add(self, ctx, var.var.name, var.ty.as_ref(), &var.val, span)?;
+        }
+        // If there are `with` variables, to prevent them from leaking to the parent context, we
+        // wrap them in a block.
+        let has_with = !include.with_variables.is_empty();
+        let mut content = Buffer::new();
+        content.set_discard(buf.is_discard());
+        let out = if has_with { &mut content } else { &mut *buf };
+
         if let Some(Ident {
             name: block,
             span: block_span,
@@ -949,32 +962,38 @@ impl<'a> Generator<'a, '_> {
             // switch writing back on.
             if render_for == RenderFor::Template && !self.buf_writable.discard {
                 size_hint += self.with_child(heritage.as_ref(), |child| {
+                    with_args.write(out, child, include_span);
                     // Render the template as a fragment, like `#[template(block = "...")]`,
                     // so the `if` or `match` around the block is kept.
                     child.fragment = Some(block);
                     child.buf_writable.discard = true;
-                    let prev_buf_discard = buf.is_discard();
-                    buf.set_discard(true);
+                    let prev_buf_discard = out.is_discard();
+                    out.set_discard(true);
                     let size_hint = child.handle(
                         handle_ctx,
                         handle_ctx.nodes,
-                        buf,
+                        out,
                         AstLevel::Top,
                         RenderFor::Template,
                     )?;
-                    buf.set_discard(prev_buf_discard);
+                    out.set_discard(prev_buf_discard);
                     child.buf_writable.discard = false;
                     Ok(size_hint)
                 })?;
             }
         } else {
             size_hint += self.with_child(heritage.as_ref(), |child| {
+                with_args.write(out, child, include_span);
                 let mut size_hint = SizeHint::EMPTY;
                 size_hint +=
-                    child.handle(handle_ctx, handle_ctx.nodes, buf, AstLevel::Top, render_for)?;
-                size_hint += child.write_buf_writable(handle_ctx, buf)?;
+                    child.handle(handle_ctx, handle_ctx.nodes, out, AstLevel::Top, render_for)?;
+                size_hint += child.write_buf_writable(handle_ctx, out)?;
                 Ok(size_hint)
             })?;
+        }
+        if has_with {
+            let content = content.into_token_stream();
+            quote_into!(buf, include_span, {{ #content }});
         }
 
         self.prepare_ws(include.ws);
