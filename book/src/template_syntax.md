@@ -17,7 +17,6 @@
 | `{% continue %}` | Continue to next iteration of loop |
 | `{% break %}` | Break out of loop |
 | `{% include "..." %}` | [Include another template](#include) |
-| `{% include "..." block ... %}` | [Include one block of another template](#include) |
 | `{% extends "..." %}` | [Template inheritance](#template-inheritance) |
 | `{% block ... %} ... {% endblock %}` | [Block definition for inheritance](#template-inheritance) |
 | `{% macro ...(...) %} ... {% endmacro %}` | [Macro definition](#macros) |
@@ -851,6 +850,8 @@ to the including template's path before falling back to the absolute
 template path. Use `include` within the branches of an `if`/`else`
 block to use includes more dynamically.
 
+#### Include block
+
 To include a single [block](#template-inheritance) of another template instead of the
 whole template, name it after the path:
 
@@ -871,6 +872,29 @@ The block has to exist in the included template, and, as with the
 `block` parameter, it can be nested inside an `if` or `match` but not
 inside a `for`, `filter`, `call` or `let` block; both are reported at
 compile time.
+
+#### Include with
+
+If you want to set a variable only to the included template, you can use `with`:
+
+```jinja
+{% include "page.html" with var = value %}
+{% include "page.html" with var = 0 %}
+{% include "page.html" with var: u32 = 0 %}
+```
+
+You repeat the `with` keywords to set more variables:
+
+```jinja
+{% include "page.html" with var: u32 = 0 with b = 12 %}
+```
+
+`block` and `with` can be used together in whichever order you prefer:
+
+```jinja
+{% include "page.html" with var: u32 = 0 block content %}
+{% include "page.html" block content with var: u32 = 0 %}
+```
 
 ## Expressions
 
