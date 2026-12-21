@@ -5,12 +5,14 @@ use std::mem;
 use std::str::FromStr;
 
 use parser::node::{Call, Macro, Ws};
-use parser::{Expr, Span, TyGenerics};
+use parser::{Expr, Num, Span, TyGenerics};
 use proc_macro2::TokenStream;
 use quote::quote_spanned;
 
 use crate::generator::node::AstLevel;
-use crate::generator::{BlockInfo, Generator, LocalMeta, MapChain, RenderFor, is_copyable};
+use crate::generator::{
+    BlockInfo, Generator, LocalMeta, MapChain, RenderFor, compile_time_escape, is_copyable,
+};
 use crate::heritage::Context;
 use crate::integration::Buffer;
 use crate::{CompileError, HashMap, SizeHint, field_new, quote_into};
@@ -436,9 +438,22 @@ impl<'a> ArgBindings<'a> {
             _ => None,
         };
 
+        let literal = match expr {
+            Expr::NamedArgument { value, .. } => value,
+            _ => expr,
+        };
+        let literal = match literal {
+            // The type decides how the value is printed, and a float might be inferred to be `f32`.
+            _ if ty.is_some() => None,
+            Expr::NumLit {
+                num: Num::Float(_, None),
+                ..
+            } => None,
+            _ => compile_time_escape(literal, generator),
+        };
         let value = match var {
             Some(var) if ty.is_none() => {
-                self.locals.push((name, LocalMeta::var_with_ref(var)));
+                self.locals.push((name, LocalMeta::arg(Some(var), literal)));
                 return Ok(());
             }
             Some(var) => {
@@ -470,7 +485,7 @@ impl<'a> ArgBindings<'a> {
         });
         self.ids.push(field_new(name, span));
         self.values.push(value);
-        self.locals.push((name, LocalMeta::var_decl()));
+        self.locals.push((name, LocalMeta::arg(None, literal)));
         Ok(())
     }
 

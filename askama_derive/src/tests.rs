@@ -1641,3 +1641,22 @@ fn test_single_expr_with_text() {
         7,
     );
 }
+
+#[test]
+fn test_macro_literal_args() {
+    // Macro arguments that are literals are written at compile time, and become part of the text
+    // around them. The variables still exist, because other expressions can use them.
+    compare(
+        r#"{% macro m(a, b) %}<{{ a }}>{{ b }}</{{ a }}>{% endmacro %}{% call m("&", x) %}{% endcall %}"#,
+        r#"
+        {
+            let (a,): (_,) = ("&",);
+            __askama_writer.write_str("<&>")?;
+            (&&&askama::filters::Writable(&(self.x)))
+                .askama_write(__askama_writer, __askama_values)?;
+            __askama_writer.write_str("</&>")?;
+        }"#,
+        &[("x", "u32")],
+        10,
+    );
+}

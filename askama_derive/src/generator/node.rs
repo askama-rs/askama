@@ -1505,9 +1505,8 @@ impl<'a> Generator<'a, '_> {
                 }
             }
             _ => {
-                self.buf_writable.push(
-                    compile_time_escape(expr, self.input.escaper).unwrap_or(Writable::Expr(expr)),
-                );
+                self.buf_writable
+                    .push(compile_time_escape(expr, self).unwrap_or(Writable::Expr(expr)));
             }
         }
     }
