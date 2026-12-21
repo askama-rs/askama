@@ -1003,3 +1003,98 @@ fn test_recursive_macro_beside_blocks() {
 
     assert_eq!(Fragment.render().unwrap(), "!");
 }
+
+// Arguments that are literals are escaped at compile time. The output must be the same as if they
+// were escaped at run time.
+#[test]
+fn test_macro_literal_args() {
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- macro all(string, escaped, character, int, boolean) -%}
+    {{ string }}|{{ escaped }}|{{ character }}|{{ int }}|{{ boolean }}
+{%- endmacro -%}
+{% call all("<b>", "\"\\", '&', 0x1_f, true) %}{% endcall %}"#,
+        ext = "html"
+    )]
+    struct Literals;
+
+    assert_eq!(
+        Literals.render().unwrap(),
+        r"&#60;b&#62;|&#34;\|&#38;|31|true"
+    );
+
+    // Named arguments, default values, and arguments that are handed on to another macro.
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- macro inner(a, b="<") -%}{{ a }}{{ b }}{%- endmacro -%}
+{%- macro outer(x) -%}
+    {% call inner(x) %}{% endcall %}{% call inner(b=x, a=y) %}{% endcall %}
+{%- endmacro -%}
+{% call outer(x="&") %}{% endcall %}"#,
+        ext = "html"
+    )]
+    struct Forwarded {
+        y: char,
+    }
+
+    assert_eq!(
+        Forwarded { y: '>' }.render().unwrap(),
+        "&#38;&#60;&#62;&#38;"
+    );
+}
+
+// Inside of a macro, a variable can have the same name as an argument that is a literal.
+#[test]
+fn test_macro_literal_arg_shadowed() {
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- macro shadow(a) -%}
+    {{ a }}
+    {%- for a in values %}{{ a }}{% endfor -%}
+    {%- if let Some(a) = values.first() %}{{ a }}{% endif -%}
+    {{ a }}
+{%- endmacro -%}
+{% call shadow("x") %}{% endcall %}
+{%- for a in values %}{{ a }}{% endfor %}"#,
+        ext = "html"
+    )]
+    struct Shadowed {
+        values: [u8; 2],
+    }
+
+    assert_eq!(Shadowed { values: [1, 2] }.render().unwrap(), "x121x12");
+}
+
+// The type of an argument is not always the default type of the literal: `ratio` is an `f32`
+// because it is compared to one, and `Loud` decides itself how it gets printed.
+#[test]
+fn test_macro_literal_arg_with_other_type() {
+    trait Loud {}
+
+    type DynLoud = dyn Loud;
+
+    impl Loud for &str {}
+
+    impl std::fmt::Display for DynLoud {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("LOUD")
+        }
+    }
+
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- macro float(ratio) -%}{{ ratio }}{% if ratio > limit %}!{% endif %}{%- endmacro -%}
+{%- macro typed(value: DynLoud) -%}{{ value }}{%- endmacro -%}
+{% call float(16777217.0) %}{% endcall %} {% call typed("quiet") %}{% endcall %}"#,
+        ext = "html"
+    )]
+    struct OtherType {
+        limit: f32,
+    }
+
+    assert_eq!(OtherType { limit: 1.0 }.render().unwrap(), "16777216! LOUD");
+}

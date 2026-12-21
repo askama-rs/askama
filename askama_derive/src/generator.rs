@@ -621,9 +621,11 @@ fn compile_time_escape<'a>(expr: &Expr<'a>, escaper: &str) -> Option<Writable<'a
 }
 
 #[derive(Clone, Default, Debug)]
-struct LocalVariableMeta {
+struct LocalVariableMeta<'a> {
     refs: Option<String>,
     initialized: bool,
+    /// The already escaped output, if the variable is known to be a literal.
+    literal: Option<Cow<'a, str>>,
 }
 
 #[derive(Clone)]
@@ -645,7 +647,7 @@ impl core::fmt::Debug for LocalCallerMeta<'_> {
 #[derive(Clone, Debug)]
 enum LocalMeta<'a> {
     /// Normal variable
-    Variable(LocalVariableMeta),
+    Variable(LocalVariableMeta<'a>),
 
     /// This special variable is a caller alias. It's another name for caller().
     CallerAlias(Box<LocalCallerMeta<'a>>),
@@ -662,6 +664,7 @@ impl<'a> LocalMeta<'a> {
         Self::Variable(LocalVariableMeta {
             refs: None,
             initialized: false,
+            literal: None,
         })
     }
 
@@ -670,6 +673,7 @@ impl<'a> LocalMeta<'a> {
         Self::Variable(LocalVariableMeta {
             refs: None,
             initialized: true,
+            literal: None,
         })
     }
 
@@ -678,7 +682,16 @@ impl<'a> LocalMeta<'a> {
         Self::Variable(LocalVariableMeta {
             refs: Some(refs),
             initialized: true,
+            literal: None,
         })
+    }
+
+    /// Remember the escaped output of a variable that is known to be a literal.
+    fn with_literal(mut self, value: Option<Cow<'a, str>>) -> Self {
+        if let Self::Variable(meta) = &mut self {
+            meta.literal = value;
+        }
+        self
     }
 
     /// Special variable aliasing a `caller()`
@@ -726,7 +739,7 @@ impl<'a> MapChain<'a> {
     /// # Returns
     /// - `Some(LocalVariableMeta)` if the first encountered entry for key was a variable
     /// - `None` otherwise
-    fn get<'b>(&'b self, key: &str) -> Option<&'b LocalVariableMeta> {
+    fn get<'b>(&'b self, key: &str) -> Option<&'b LocalVariableMeta<'a>> {
         match self.scopes.iter().rev().find_map(|set| set.get(key)) {
             Some(LocalMeta::Variable(var)) => Some(var),
             _ => None,

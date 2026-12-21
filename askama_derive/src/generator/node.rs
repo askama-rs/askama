@@ -1506,10 +1506,23 @@ impl<'a> Generator<'a, '_> {
             }
             _ => {
                 self.buf_writable.push(
-                    compile_time_escape(expr, self.input.escaper).unwrap_or(Writable::Expr(expr)),
+                    compile_time_escape(expr, self.input.escaper)
+                        .or_else(|| self.literal_variable(expr))
+                        .unwrap_or(Writable::Expr(expr)),
                 );
             }
         }
+    }
+
+    /// The output of a variable that is known to be a literal, e.g. a macro argument.
+    pub(crate) fn literal_variable(&self, expr: &Expr<'a>) -> Option<Writable<'a>> {
+        let Expr::Var { name, .. } = expr else {
+            return None;
+        };
+        Some(Writable::Lit {
+            value: self.locals.get(name)?.literal.clone()?,
+            span: expr.span(),
+        })
     }
 
     fn handle_caller(
