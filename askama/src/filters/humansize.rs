@@ -67,7 +67,8 @@ impl FastWritable for FilesizeFormatFilter {
         integer.write_into(dest, values)?;
         if precision > 0 {
             let mut scale = 10u128.pow(precision as u32);
-            let mut fractional = remainder.saturating_mul(scale) / unit.lower_bound;
+            // Same as `remainder * scale / unit.lower_bound`, which can overflow.
+            let mut fractional = remainder / 10u128.pow((unit.exponent - precision) as u32);
             if fractional > 0 {
                 '.'.write_into(dest, values)?;
                 for _ in 0..precision {
@@ -152,6 +153,24 @@ mod tests {
                 .unwrap()
                 .to_string(),
             "954.548589125249215468 EB"
+        );
+
+        // The remainder times the scale doesn't fit in a `u128` here.
+        assert_eq!(
+            filesizeformat(1_500_000_000_000_000_000_000_000_000_000, 255)
+                .unwrap()
+                .to_string(),
+            "1.5 QB"
+        );
+        assert_eq!(
+            filesizeformat(4_500_000_000_000_000_000_000_000, 20)
+                .unwrap()
+                .to_string(),
+            "4.5 YB"
+        );
+        assert_eq!(
+            filesizeformat(u128::MAX, 255).unwrap().to_string(),
+            "340282366.920938463463374607431768211455 QB"
         );
     }
 
