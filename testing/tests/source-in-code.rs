@@ -282,3 +282,18 @@ fn test_code_in_comment_backticks() {
     struct Tmpl5;
     assert_eq!(Tmpl5.to_string(), "```\nHello\n```");
 }
+
+#[test]
+fn test_skip_doc_attribute_with_macro_call() {
+    /// ```askama
+    /// Hello {{ name }}
+    /// ```
+    #[doc = concat!("more ", "docs")]
+    #[derive(Template)]
+    #[template(ext = "txt", in_doc = true)]
+    struct Tmpl<'a> {
+        name: &'a str,
+    }
+
+    assert_eq!(Tmpl { name: "world" }.to_string(), "Hello world");
+}
