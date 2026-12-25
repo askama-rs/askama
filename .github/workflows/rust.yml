@@ -150,7 +150,7 @@ jobs:
         # For now, we skip testing macos because of `thread 'tests::fuzzed_target_recursion' (18920) has overflowed its stack`
         # os: [ubuntu-latest, macos-latest, windows-latest]
         os: [ubuntu-latest, windows-latest]
-        rust: [stable, beta]
+        rust: [1.101, beta]
         exclude:
           - os: macos-latest
             rust: beta
