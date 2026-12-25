@@ -570,7 +570,7 @@ fn collect_comment_blocks(
     };
 
     let mut source = String::new();
-    for a in docs {
+    'attrs: for a in docs {
         // is a comment?
         let Meta::NameValue(kv) = &a.meta else {
             continue;
@@ -585,7 +585,7 @@ fn collect_comment_blocks(
             match value {
                 Expr::Lit(lit) => break lit,
                 Expr::Group(group) => value = &group.expr,
-                _ => continue,
+                _ => continue 'attrs,
             }
         };
         let Lit::Str(value) = &value.lit else {
