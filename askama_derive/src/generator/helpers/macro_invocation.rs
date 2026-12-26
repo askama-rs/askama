@@ -5,12 +5,15 @@ use std::mem;
 use std::str::FromStr;
 
 use parser::node::{Call, Macro, Ws};
-use parser::{Expr, Span, TyGenerics};
+use parser::{Expr, Num, Span, TyGenerics};
 use proc_macro2::TokenStream;
 use quote::quote_spanned;
 
 use crate::generator::node::AstLevel;
-use crate::generator::{BlockInfo, Generator, LocalMeta, MapChain, RenderFor, is_copyable};
+use crate::generator::{
+    BlockInfo, Generator, LocalMeta, MapChain, RenderFor, Writable, compile_time_escape,
+    is_copyable,
+};
 use crate::heritage::Context;
 use crate::integration::Buffer;
 use crate::{CompileError, HashMap, SizeHint, field_new, quote_into};
@@ -436,9 +439,15 @@ impl<'a> ArgBindings<'a> {
             _ => None,
         };
 
+        let literal = match ty {
+            // The explicit type decides how the value is printed.
+            Some(_) => None,
+            None => literal_output(generator, expr),
+        };
         let value = match var {
             Some(var) if ty.is_none() => {
-                self.locals.push((name, LocalMeta::var_with_ref(var)));
+                self.locals
+                    .push((name, LocalMeta::var_with_ref(var).with_literal(literal)));
                 return Ok(());
             }
             Some(var) => {
@@ -470,7 +479,8 @@ impl<'a> ArgBindings<'a> {
         });
         self.ids.push(field_new(name, span));
         self.values.push(value);
-        self.locals.push((name, LocalMeta::var_decl()));
+        self.locals
+            .push((name, LocalMeta::var_decl().with_literal(literal)));
         Ok(())
     }
 
@@ -494,6 +504,27 @@ impl<'a> ArgBindings<'a> {
         for (name, meta) in locals {
             generator.locals.insert(Cow::Borrowed(name), meta);
         }
+    }
+}
+
+/// The escaped output of an argument whose value is known at compile time.
+fn literal_output<'a>(generator: &Generator<'a, '_>, expr: &Expr<'a>) -> Option<Cow<'a, str>> {
+    let expr = match expr {
+        Expr::NamedArgument { value, .. } => value,
+        expr => expr,
+    };
+    let writable = match expr {
+        // The type of the variable may be inferred to be `f32`, which is printed differently.
+        Expr::NumLit {
+            num: Num::Float(..),
+            ..
+        } => return None,
+        Expr::Var { .. } => generator.literal_variable(expr),
+        _ => compile_time_escape(expr, generator.input.escaper),
+    };
+    match writable? {
+        Writable::Lit { value, .. } => Some(value),
+        Writable::Expr(_) => None,
     }
 }
 
