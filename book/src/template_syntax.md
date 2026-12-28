@@ -1225,6 +1225,19 @@ However, you can declare macros in a way that allows invoking them with and with
 {% endcall %}
 ```
 
+The body only sees the variables of the place where it is written, not the arguments and variables of the macro. This prints `<h2>Box</h2>My page`:
+
+```jinja
+{%- macro card(title) -%}
+    <h2>{{ title }}</h2>{{ caller() }}
+{%- endmacro -%}
+
+{%- let title = "My page" -%}
+{%- call card("Box") -%}{{ title }}{%- endcall -%}
+```
+
+To use a value of the macro in the body, pass it as an [argument of `caller`](#macro-call-block-arguments).
+
 You can also use `caller` in variable declarations:
 
 ```jinja

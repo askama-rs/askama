@@ -4,6 +4,7 @@ mod helpers;
 mod node;
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::str;
@@ -626,20 +627,17 @@ struct LocalVariableMeta {
     initialized: bool,
 }
 
-#[derive(Clone)]
-struct LocalCallerMeta<'a> {
-    /// `None` inside a method generated for a recursive macro, where `caller()` calls the
-    /// closure the method was given.
-    def: Option<&'a Call<'a>>,
-    call_ctx: Context<'a>,
-}
-
-impl core::fmt::Debug for LocalCallerMeta<'_> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("LocalCallerMeta")
-            .field("def", &self.def)
-            .finish()
-    }
+#[derive(Clone, Debug)]
+enum LocalCallerMeta<'a> {
+    /// The body was written as a `macro_rules!` macro, see [`helpers::MacroInvocation`].
+    Macro {
+        def: &'a Call<'a>,
+        name: syn::Ident,
+        size_hint: SizeHint,
+    },
+    /// Inside a method generated for a recursive macro, `caller()` calls the closure the method
+    /// was given.
+    Closure,
 }
 
 #[derive(Clone, Debug)]
@@ -682,19 +680,8 @@ impl<'a> LocalMeta<'a> {
     }
 
     /// Special variable aliasing a `caller()`
-    fn caller(def: &'a Call<'a>, call_ctx: Context<'a>) -> Self {
-        Self::CallerAlias(Box::new(LocalCallerMeta {
-            def: Some(def),
-            call_ctx,
-        }))
-    }
-
-    /// `caller()` inside a method generated for a recursive macro
-    fn caller_param(call_ctx: Context<'a>) -> Self {
-        Self::CallerAlias(Box::new(LocalCallerMeta {
-            def: None,
-            call_ctx,
-        }))
+    fn caller(meta: LocalCallerMeta<'a>) -> Self {
+        Self::CallerAlias(Box::new(meta))
     }
 }
 
@@ -743,6 +730,18 @@ impl<'a> MapChain<'a> {
             Some(LocalMeta::CallerAlias(caller)) => Some(caller),
             _ => None,
         }
+    }
+
+    /// The variables that stand for an argument of a `caller()` body, with their macro fragment.
+    fn caller_args(&self) -> BTreeMap<&str, String> {
+        self.scopes
+            .iter()
+            .flat_map(|scope| scope.keys())
+            .filter_map(|name| {
+                let value = self.resolve(name)?;
+                value.starts_with('$').then_some((&**name, value))
+            })
+            .collect()
     }
 
     fn is_current_empty(&self) -> bool {

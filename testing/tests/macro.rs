@@ -841,6 +841,85 @@ fn test_args_named_like_params() {
     assert_eq!(CallerArgsNamedLikeParams.render().unwrap(), "b-a");
 }
 
+// The body of a `{% call %}` block is written at the call site, so it must see the variables there,
+// even if the macro has an argument or a local variable with the same name.
+#[test]
+fn test_call_body_sees_call_site_variables() {
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- macro arg(title) -%}{{ title }}:{{ caller() }} {% endmacro -%}
+{%- macro local() -%}{% let title = "local" %}{{ title }}:{{ caller() }} {% endmacro -%}
+{%- macro looped() -%}{% for title in ["a", "b"] %}{{ title }}:{{ caller() }} {% endfor %}{% endmacro -%}
+{%- macro stored(title) -%}{% let body = caller() %}{{ title }}:{{ body }} {% endmacro -%}
+{%- call arg("arg") %}{{ title }}{% endcall -%}
+{%- let title = "page" -%}
+{%- call arg("arg") %}{{ title }}{% endcall -%}
+{%- call local() %}{{ title }}{% endcall -%}
+{%- call looped() %}{{ title }}{% endcall -%}
+{%- call stored("stored") %}{{ title }}{% endcall -%}"#,
+        ext = "txt"
+    )]
+    struct CallBody {
+        title: &'static str,
+    }
+
+    assert_eq!(
+        CallBody { title: "field" }.render().unwrap(),
+        "arg:field arg:page local:page a:page b:page stored:page ",
+    );
+}
+
+// Two nested calls whose macros and bodies all use the same names: each body sees its own call
+// site and its own `caller` arguments.
+#[test]
+fn test_nested_call_bodies_with_same_names() {
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- macro inner(title) -%}<{{ caller(title) }}>{% endmacro -%}
+{%- macro outer(title) -%}
+    {%- set outer_caller = caller -%}
+    {%- call(x) inner("inner") %}{{ x }} {{ title }} {{ outer_caller(x) }}{% endcall -%}
+{%- endmacro -%}
+{%- let title = "page" -%}
+{%- call(x) outer("outer") %}{{ x }} {{ title }}{% endcall -%}"#,
+        ext = "txt"
+    )]
+    struct NestedCallBodies;
+
+    assert_eq!(
+        NestedCallBodies.render().unwrap(),
+        "<inner outer inner page>"
+    );
+}
+
+// The tokens of a Rust macro are not parsed, but they can use the `caller` arguments, too.
+#[test]
+fn test_caller_args_in_rust_macro() {
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- macro each(users) -%}
+    {%- for user in users %}{{ caller(user, "x") }} {% endfor -%}
+{%- endmacro -%}
+{%- call(user, sep) each(users) %}{{ format!("{}{sep}", user.0) }}{% endcall -%}"#,
+        ext = "txt"
+    )]
+    struct CallerArgsInRustMacro {
+        users: Vec<(&'static str,)>,
+    }
+
+    assert_eq!(
+        CallerArgsInRustMacro {
+            users: vec![("a",), ("b",)]
+        }
+        .render()
+        .unwrap(),
+        "ax bx "
+    );
+}
+
 // A macro whose arguments all have a type can call itself: the recursive call becomes a method
 // call, which sees the macro's arguments and the template's fields.
 #[test]
@@ -888,7 +967,7 @@ fn test_recursive_macro() {
 }
 
 // Each recursive call passes its `caller` body as a closure. Like an inlined `caller()`, the body
-// sees the arguments of the macro it is passed to.
+// sees the variables of its call site, not the arguments of the macro it is passed to.
 #[test]
 fn test_recursive_macro_with_caller() {
     #[derive(Template)]
@@ -904,7 +983,7 @@ fn test_recursive_macro_with_caller() {
         sep: &'static str,
     }
 
-    assert_eq!(List { sep: "<" }.render().unwrap(), "[x[1&#60;[0&#60;]]]");
+    assert_eq!(List { sep: "<" }.render().unwrap(), "[x[2&#60;[1&#60;]]]");
 }
 
 // A macro without arguments has all of its arguments typed, so it can call itself too. Only the

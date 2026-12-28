@@ -362,6 +362,16 @@ impl<'a> Generator<'a, '_> {
             buf.write_token(Token![::], span);
         }
 
+        // The tokens name variables directly, but `caller` arguments are no Rust variables.
+        let mut caller_args = Buffer::new();
+        for (name, value) in self.locals.caller_args() {
+            if args.contains(name) {
+                let name = field_new(name, span);
+                let value = TokenStream::from_str(&value).expect("invalid variable name");
+                quote_into!(&mut caller_args, span, { let #name = &#value; });
+            }
+        }
+
         let args = set_span_recursively(
             TokenStream::from_str(args).map_err(|err| {
                 ctx.generate_error(format_args!("invalid rust macro argument: {err}"), node)
@@ -369,7 +379,12 @@ impl<'a> Generator<'a, '_> {
             span,
         );
 
-        quote_into!(buf, span, { #name !(#args) });
+        let caller_args = caller_args.into_token_stream();
+        if caller_args.is_empty() {
+            quote_into!(buf, span, { #name !(#args) });
+        } else {
+            quote_into!(buf, span, {{ #caller_args #name !(#args) }});
+        }
 
         Ok(DisplayWrap::Unwrapped)
     }
@@ -985,7 +1000,7 @@ impl<'a> Generator<'a, '_> {
         DisplayWrap::Unwrapped
     }
 
-    fn visit_var(
+    pub(super) fn visit_var(
         &mut self,
         ctx: &Context<'_>,
         buf: &mut Buffer,
@@ -1229,7 +1244,7 @@ fn starts_with_self_dot(expr_code: &TokenStream) -> bool {
 }
 
 fn write_resolved(buf: &mut Buffer, resolved: &str, span: proc_macro2::Span) {
-    if resolved.contains('(') {
+    if resolved.contains(['(', '$']) {
         // FIXME: This is possible when we have `__askama_item.index` for example. However,
         // can it happen in other cases?
         //

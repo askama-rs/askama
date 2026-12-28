@@ -10,7 +10,9 @@ use proc_macro2::TokenStream;
 use quote::quote_spanned;
 
 use crate::generator::node::AstLevel;
-use crate::generator::{BlockInfo, Generator, LocalMeta, MapChain, RenderFor, is_copyable};
+use crate::generator::{
+    BlockInfo, Generator, LocalCallerMeta, LocalMeta, MapChain, RenderFor, is_copyable,
+};
 use crate::heritage::Context;
 use crate::integration::Buffer;
 use crate::{CompileError, HashMap, SizeHint, field_new, quote_into};
@@ -66,18 +68,17 @@ impl<'a, 'b> MacroInvocation<'a, 'b> {
         }
 
         generator.push_locals(|this| {
-            if let Some(call) = self.call {
-                this.locals.insert(
-                    "caller".into(),
-                    LocalMeta::caller(call, self.callsite_ctx.clone()),
-                );
-            }
-
             self.ensure_arg_count()?;
 
             this.flush_ws(self.callsite_ws); // Cannot handle_ws() here: whitespace from macro definition comes first
             let mut content = Buffer::new();
             let mut size_hint = this.write_buf_writable(self.callsite_ctx, &mut content)?;
+
+            if let Some(call) = self.call {
+                let caller = self.write_caller_macro(call, &mut content, this)?;
+                this.locals
+                    .insert("caller".into(), LocalMeta::caller(caller));
+            }
 
             this.prepare_ws(self.macro_def.ws1);
 
@@ -100,6 +101,84 @@ impl<'a, 'b> MacroInvocation<'a, 'b> {
             this.seen_callers.pop();
             Ok(size_hint)
         })
+    }
+
+    /// Writes the body of a `{% call %}` block as a `macro_rules!` macro, which `caller()` expands.
+    ///
+    /// The macro is defined before the variables of the called macro. Like any `macro_rules!`
+    /// macro it only sees the variables in scope at its definition, even if the called macro
+    /// has variables with the same names where it expands `caller()`.
+    fn write_caller_macro<'h>(
+        &self,
+        call: &'a Call<'a>,
+        buf: &mut Buffer,
+        generator: &mut Generator<'a, 'h>,
+    ) -> Result<LocalCallerMeta<'a>, CompileError> {
+        let span = self.callsite_ctx.span_for_node(self.callsite_span);
+        // The definitions can be nested, so their names and the names of their arguments must
+        // differ. The scopes are nested alike.
+        let depth = generator.locals.scopes.len();
+        let name = syn::Ident::new(&format!("__askama_caller_{depth}"), span);
+        let args: Vec<_> = call
+            .caller_args
+            .iter()
+            .map(|arg| (*arg, format!("${arg}_{depth}")))
+            .collect();
+        let mut params = Buffer::new();
+        for (_, param) in &args {
+            let param = TokenStream::from_str(param).expect("invalid variable name");
+            quote_into!(&mut params, span, { , #param: expr });
+        }
+
+        let (body, size_hint) = self.caller_body(call, args, generator)?;
+        let params = params.into_token_stream();
+        let var_writer = crate::var_writer();
+        let writer = TokenStream::from_str(&format!("$__askama_writer_{depth}")).unwrap();
+        quote_into!(buf, span, {
+            macro_rules! #name {
+                (#writer: expr #params) => {{
+                    let #var_writer = &mut *#writer;
+                    #body
+                }};
+            }
+        });
+        Ok(LocalCallerMeta::Macro {
+            def: call,
+            name,
+            size_hint,
+        })
+    }
+
+    /// Generates the body of a `{% call %}` block. This must happen before the variables of the
+    /// called macro are added to the locals, because the body does not see them.
+    fn caller_body<'h>(
+        &self,
+        call: &'a Call<'a>,
+        args: Vec<(&'a str, String)>,
+        generator: &mut Generator<'a, 'h>,
+    ) -> Result<(TokenStream, SizeHint), CompileError> {
+        let mut body = Buffer::new();
+        let size_hint = generator.push_locals(|this| {
+            // Block-out the special caller() variable from this scope onward until it is
+            // defined by a new call-block again. This prohibits a caller from calling
+            // itself.
+            this.locals.insert("caller".into(), LocalMeta::Negative);
+            for (name, value) in args {
+                this.locals
+                    .insert(name.into(), LocalMeta::var_with_ref(value));
+            }
+            this.prepare_ws(call.ws1);
+            let size_hint = this.handle(
+                self.callsite_ctx,
+                &call.nodes,
+                &mut body,
+                AstLevel::Nested,
+                RenderFor::Template,
+            )?;
+            this.flush_ws(call.ws2);
+            Ok(size_hint + this.write_buf_writable(self.callsite_ctx, &mut body)?)
+        })?;
+        Ok((body.into_token_stream(), size_hint))
     }
 
     /// A recursive call is written as a call to a function generated for the macro, see
@@ -142,6 +221,20 @@ impl<'a, 'b> MacroInvocation<'a, 'b> {
             this.flush_ws(self.callsite_ws);
             let mut content = Buffer::new();
             let mut size_hint = this.write_buf_writable(self.callsite_ctx, &mut content)?;
+            let var_caller = crate::var_caller();
+            if let Some(call) = self.call {
+                let (body, body_size_hint) = self.caller_body(call, Vec::new(), this)?;
+                size_hint += body_size_hint;
+                quote_into!(&mut content, span, {
+                    let #var_caller = &|
+                        #var_writer: &mut dyn askama::helpers::core::fmt::Write,
+                        #var_values: &dyn askama::Values,
+                    | -> askama::Result<()> {
+                        #body
+                        askama::Result::Ok(())
+                    };
+                });
+            }
             // Every argument has a type, so the preamble binds each one to a variable of its name.
             self.write_preamble(&mut content, this)?;
             let mut args = Buffer::new();
@@ -149,31 +242,8 @@ impl<'a, 'b> MacroInvocation<'a, 'b> {
                 let arg = field_new(arg.name, span);
                 quote_into!(&mut args, span, { #arg, });
             }
-            if let Some(call) = self.call {
-                let mut body = Buffer::new();
-                size_hint += this.push_locals(|this| {
-                    // Like an inlined `caller()`, the body cannot call `caller()` itself.
-                    this.locals.insert("caller".into(), LocalMeta::Negative);
-                    this.prepare_ws(call.ws1);
-                    let size_hint = this.handle(
-                        self.callsite_ctx,
-                        &call.nodes,
-                        &mut body,
-                        AstLevel::Nested,
-                        RenderFor::Template,
-                    )?;
-                    this.flush_ws(call.ws2);
-                    Ok(size_hint + this.write_buf_writable(self.callsite_ctx, &mut body)?)
-                })?;
-                let body = body.into_token_stream();
-                quote_into!(&mut args, span, {
-                    &|#var_writer: &mut dyn askama::helpers::core::fmt::Write,
-                      #var_values: &dyn askama::Values|
-                     -> askama::Result<()> {
-                        #body
-                        askama::Result::Ok(())
-                    },
-                });
+            if self.call.is_some() {
+                quote_into!(&mut args, span, { #var_caller, });
             }
             let args = args.into_token_stream();
             quote_into!(&mut content, span, {
@@ -574,7 +644,7 @@ impl<'a> Generator<'a, '_> {
                 });
                 generator
                     .locals
-                    .insert("caller".into(), LocalMeta::caller_param(macro_ctx.clone()));
+                    .insert("caller".into(), LocalMeta::caller(LocalCallerMeta::Closure));
             }
             let params = params.into_token_stream();
 

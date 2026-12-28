@@ -1530,9 +1530,14 @@ impl<'a> Generator<'a, '_> {
 
         // the called variable is an alias to some macro's `caller()`.
         // This is either `caller()` itself, or an alias created by  `{% set alias = caller %}`.
-        if let Some(LocalCallerMeta { call_ctx, def }) = caller_alias.cloned() {
+        if let Some(caller) = caller_alias.cloned() {
             self.handle_ws(ws);
-            let Some(def) = def else {
+            let LocalCallerMeta::Macro {
+                def,
+                name,
+                size_hint: body_size_hint,
+            } = caller
+            else {
                 check_num_args(span, ctx, 0, call.args.len(), "caller")?;
                 let size_hint = self.write_buf_writable(ctx, buf)?;
                 let span = ctx.span_for_node(span);
@@ -1542,50 +1547,30 @@ impl<'a> Generator<'a, '_> {
                 quote_into!(buf, span, { #var_caller(#var_writer, #var_values)?; });
                 return Ok(Some(size_hint));
             };
-            let span_span = ctx.span_for_node(span);
-            let size_hint = self.push_locals(|this| {
-                // Block-out the special caller() variable from this scope onward until it is
-                // defined by a new call-block again. This prohibits a caller from calling
-                // itself.
-                this.locals.insert("caller".into(), LocalMeta::Negative);
-
-                let mut size_hint = this.write_buf_writable(&call_ctx, buf)?;
-                this.prepare_ws(def.ws1);
-                let mut value = Buffer::new();
-                let mut variable_buf = Buffer::new();
-                check_num_args(
-                    span,
-                    &call_ctx,
-                    def.caller_args.len(),
-                    call.args.len(),
-                    "caller",
-                )?;
+            check_num_args(span, ctx, def.caller_args.len(), call.args.len(), "caller")?;
+            let size_hint = self.write_buf_writable(ctx, buf)?;
+            self.push_locals(|this| {
+                let node = span;
+                let span = ctx.span_for_node(node);
                 let mut args = helpers::ArgBindings::default();
-                for (index, arg) in def.caller_args.iter().enumerate() {
-                    let Some(expr) = call.args.get(index) else {
-                        return Err(call_ctx.generate_error(
-                            format_args!("missing `{arg}` argument in `caller`"),
-                            span,
-                        ));
-                    };
-                    args.add(this, &call_ctx, arg, None, expr, span_span)?;
+                for (arg, expr) in def.caller_args.iter().zip(&call.args) {
+                    args.add(this, ctx, arg, None, expr, span)?;
                 }
-                args.write(&mut variable_buf, this, span_span);
-                size_hint += this.handle(
-                    &call_ctx,
-                    &def.nodes,
-                    &mut value,
-                    AstLevel::Nested,
-                    RenderFor::Template,
-                )?;
+                let mut content = Buffer::new();
+                args.write(&mut content, this, span);
 
-                this.flush_ws(def.ws2);
-                size_hint += this.write_buf_writable(&call_ctx, &mut value)?;
-                let value = value.into_token_stream();
-                let variable_buf = variable_buf.into_token_stream();
-                quote_into!(buf, span_span, { #variable_buf #value });
-                Ok(size_hint)
+                let mut args = Buffer::new();
+                for arg in &def.caller_args {
+                    args.write_token(Token![,], span);
+                    this.visit_var(ctx, &mut args, arg, node);
+                }
+                let content = content.into_token_stream();
+                let args = args.into_token_stream();
+                let var_writer = crate::var_writer();
+                quote_into!(buf, span, {{ #content #name!(#var_writer #args); }});
+                Ok(())
             })?;
+            let size_hint = size_hint + body_size_hint;
             return Ok(Some(size_hint));
         }
         Ok(None)
