@@ -5,7 +5,7 @@ use std::mem;
 use std::str::FromStr;
 
 use parser::node::{Call, Macro, Ws};
-use parser::{Expr, Num, Span, TyGenerics};
+use parser::{Expr, Num, Span, TyGenerics, TyGenericsKind};
 use proc_macro2::TokenStream;
 use quote::quote_spanned;
 
@@ -444,7 +444,7 @@ impl<'a> ArgBindings<'a> {
         };
         let literal = match literal {
             // The type decides how the value is printed, and a float might be inferred to be `f32`.
-            _ if ty.is_some() => None,
+            _ if ty.is_some_and(|ty| !is_primitive(ty)) => None,
             Expr::NumLit {
                 num: Num::Float(_, None),
                 ..
@@ -510,6 +510,18 @@ impl<'a> ArgBindings<'a> {
             generator.locals.insert(Cow::Borrowed(name), meta);
         }
     }
+}
+
+/// Whether a literal is printed the same if it is bound to a variable of this type.
+fn is_primitive(ty: &TyGenerics<'_>) -> bool {
+    const PRIMITIVES: &[&str] = &[
+        "bool", "char", "str", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32",
+        "u64", "u128", "usize",
+    ];
+    matches!(
+        &ty.kind,
+        TyGenericsKind::Path { path, .. } if path.len() == 1 && PRIMITIVES.contains(&path[0].name)
+    )
 }
 
 impl<'a> Generator<'a, '_> {
