@@ -1101,16 +1101,18 @@ impl<'a> Generator<'a, '_> {
     ) -> Result<SizeHint, CompileError> {
         let shadowed = self.is_shadowing_variable(ctx, &l.var, l.span)?;
         let size_hint = self.flush_before_statement(ctx, buf)?;
-        if shadowed
-            || !matches!(l.var, Target::Name(..))
-            || matches!(&l.var, Target::Name(Ident { name, .. }) if self.locals.get(name).is_none())
+        if !shadowed
+            && let Target::Name(Ident { name, span: s }) = l.var
+            && let Some(id) = self.locals.initialize(name)
         {
-            buf.write_token(Token![let], span);
-            if l.is_mutable {
-                buf.write_token(Token![mut], span);
-            }
+            buf.write_field(&id, ctx.span_for_node(s));
+            return Ok(size_hint);
         }
 
+        buf.write_token(Token![let], span);
+        if l.is_mutable {
+            buf.write_token(Token![mut], span);
+        }
         self.visit_target(ctx, buf, true, true, &l.var, span);
         Ok(size_hint)
     }

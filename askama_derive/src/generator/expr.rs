@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::str::FromStr;
 
 use parser::node::CondTest;
@@ -11,8 +10,8 @@ use quote::quote_spanned;
 use syn::Token;
 
 use super::{
-    DisplayWrap, Generator, LocalMeta, Writable, binary_op, compile_time_escape, is_copyable,
-    logic_op, range_op, unary_op,
+    DisplayWrap, Generator, Writable, binary_op, compile_time_escape, is_copyable, logic_op,
+    range_op, unary_op,
 };
 use crate::heritage::Context;
 use crate::integration::Buffer;
@@ -1081,21 +1080,14 @@ impl<'a> Generator<'a, '_> {
             Target::Rest(var_name, s) => {
                 let span = ctx.span_for_node(*s);
                 if let Some(Ident { name: var_name, .. }) = var_name {
-                    let id = field_new(var_name, span);
-                    self.locals
-                        .insert(Cow::Borrowed(var_name), LocalMeta::var_def());
+                    let id = field_new(&self.locals.declare(var_name, true), span);
                     quote_into!(buf, span, { #id @ });
                 }
                 buf.write_token(Token![..], span);
             }
             &Target::Name(Ident { name, span: s }) => {
-                match initialized {
-                    true => self
-                        .locals
-                        .insert(Cow::Borrowed(name), LocalMeta::var_def()),
-                    false => self.locals.insert_with_default(Cow::Borrowed(name)),
-                }
-                buf.write_field(name, ctx.span_for_node(s));
+                let id = self.locals.declare(name, initialized);
+                buf.write_field(&id, ctx.span_for_node(s));
             }
             Target::OrChain(targets, s) => match targets.as_slice() {
                 [] => quote_into!(buf, ctx.span_for_node(*s), { _ }),

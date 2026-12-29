@@ -665,14 +665,6 @@ impl<'a> LocalMeta<'a> {
         })
     }
 
-    /// Variable definition - fully initialized.
-    const fn var_def() -> Self {
-        Self::Variable(LocalVariableMeta {
-            refs: None,
-            initialized: true,
-        })
-    }
-
     /// Variable referencing another
     const fn var_with_ref(refs: String) -> Self {
         Self::Variable(LocalVariableMeta {
@@ -759,8 +751,54 @@ impl<'a> MapChain<'a> {
         // compile error "identifier `a` used more than once".
     }
 
-    fn insert_with_default(&mut self, key: Cow<'a, str>) {
-        self.insert(key, LocalMeta::var_decl());
+    /// Declares a variable, and returns its name in the generated code.
+    ///
+    /// The argument of a macro can be another name for a variable of the call site. The new
+    /// variable must not hide that variable, so then it gets a name of its own.
+    fn declare(&mut self, name: &'a str, initialized: bool) -> Cow<'a, str> {
+        let mut ident = Cow::Borrowed(name);
+        let mut index = 0;
+        while self.is_referenced_by_other(name, &ident) {
+            ident = Cow::Owned(format!("__askama_{name}_{index}"));
+            index += 1;
+        }
+        let refs = matches!(ident, Cow::Owned(_)).then(|| ident.to_string());
+        self.insert(
+            Cow::Borrowed(name),
+            LocalMeta::Variable(LocalVariableMeta { refs, initialized }),
+        );
+        ident
+    }
+
+    /// Marks a variable that had no value yet as initialized in the current scope, and returns its
+    /// name in the generated code.
+    fn initialize(&mut self, name: &'a str) -> Option<String> {
+        let refs = self.get(name)?.refs.clone();
+        let ident = refs.clone().unwrap_or_else(|| name.to_owned());
+        self.insert(
+            Cow::Borrowed(name),
+            LocalMeta::Variable(LocalVariableMeta {
+                refs,
+                initialized: true,
+            }),
+        );
+        Some(ident)
+    }
+
+    /// Whether a variable other than `name` is another name for `ident`, or for a part of it.
+    fn is_referenced_by_other(&self, name: &str, ident: &str) -> bool {
+        self.scopes.iter().flatten().any(|(key, meta)| {
+            let LocalMeta::Variable(LocalVariableMeta {
+                refs: Some(refs), ..
+            }) = meta
+            else {
+                return false;
+            };
+            let base = refs
+                .split(|c: char| c != '_' && !c.is_alphanumeric())
+                .next();
+            key != name && base == Some(ident)
+        })
     }
 
     fn resolve(&self, name: &str) -> Option<String> {
