@@ -1003,3 +1003,137 @@ fn test_recursive_macro_beside_blocks() {
 
     assert_eq!(Fragment.render().unwrap(), "!");
 }
+
+// A macro can use the name of a variable that was passed to it for something else.
+#[test]
+fn test_macro_reuses_name_of_passed_variable() {
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- macro pair(a, b) -%}{{ a }}-{{ b }}{%- endmacro -%}
+{%- for b in items %}{{ pair(b, "x") }} {{ pair(b="x", a=b) }} {{ b }} {% endfor %}"#,
+        ext = "txt"
+    )]
+    struct Args {
+        items: [u8; 2],
+    }
+
+    assert_eq!(
+        Args { items: [1, 2] }.render().unwrap(),
+        "1-x 1-x 1 2-x 2-x 2 "
+    );
+
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- macro pair(a, b="x") -%}{{ a }}-{{ b }}{%- endmacro -%}
+{%- for b in items %}{{ pair(b) }} {% endfor %}"#,
+        ext = "txt"
+    )]
+    struct DefaultValue {
+        items: [u8; 2],
+    }
+
+    assert_eq!(DefaultValue { items: [1, 2] }.render().unwrap(), "1-x 2-x ");
+
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- macro list(title) -%}
+    {% for item in [7, 8] %}{{ title }}:{{ item }} {% endfor %}
+{%- endmacro -%}
+{%- for item in items %}{{ list(item) }}{% endfor %}"#,
+        ext = "txt"
+    )]
+    struct ForLoop {
+        items: [u8; 2],
+    }
+
+    assert_eq!(
+        ForLoop { items: [1, 2] }.render().unwrap(),
+        "1:7 1:8 2:7 2:8 "
+    );
+}
+
+#[test]
+fn test_macro_declares_name_of_passed_variable() {
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- macro next(n) -%}
+    {% let item = "x" %}{{ n }}{{ item }}{% let item = "y" %}{{ n }}{{ item }}
+{%- endmacro -%}
+{%- for item in items %}{{ next(item) }}{{ item }} {% endfor %}"#,
+        ext = "txt"
+    )]
+    struct Let {
+        items: [u8; 2],
+    }
+
+    assert_eq!(Let { items: [1, 2] }.render().unwrap(), "1x1y1 2x2y2 ");
+
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- macro late(n) -%}
+    {% decl item %}{% if n > &1 %}{% let item = "many" %}{% else %}{% let item = "one" %}{% endif -%}
+    {{ n }}{{ item }}
+{%- endmacro -%}
+{%- for item in items %}{{ late(item) }} {% endfor %}"#,
+        ext = "txt"
+    )]
+    struct Late {
+        items: [u8; 2],
+    }
+
+    assert_eq!(Late { items: [1, 2] }.render().unwrap(), "1one 2many ");
+
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- macro show(n, value) -%}
+    {% match value %}
+        {%- when Ok(item) | Err(item) %}{{ n }}{{ item }}
+    {%- endmatch -%}
+    {% if let Ok(item) = value %}{{ n }}{{ item }}{% endif -%}
+{%- endmacro -%}
+{%- for item in items %}{{ show(item, value) }} {% endfor %}"#,
+        ext = "txt"
+    )]
+    struct Patterns {
+        items: [u8; 2],
+        value: Result<char, char>,
+    }
+
+    assert_eq!(
+        Patterns {
+            items: [1, 2],
+            value: Ok('a'),
+        }
+        .render()
+        .unwrap(),
+        "1a1a 2a2a "
+    );
+
+    // The passed variable can also be the field of a variable, and be passed on.
+    #[derive(Template)]
+    #[template(
+        source = r#"
+{%- macro inner(m) -%}{% for item in ["x"] %}{{ m }}{{ item }}{% endfor %}{%- endmacro -%}
+{%- macro outer(n) -%}{% for item in ["y"] %}{{ inner(n) }}{{ inner(item) }}{% endfor %}{%- endmacro -%}
+{%- for item in items %}{{ outer(item.0) }} {% endfor %}"#,
+        ext = "txt"
+    )]
+    struct Nested {
+        items: [(u8,); 2],
+    }
+
+    assert_eq!(
+        Nested {
+            items: [(1,), (2,)],
+        }
+        .render()
+        .unwrap(),
+        "1xyx 2xyx "
+    );
+}

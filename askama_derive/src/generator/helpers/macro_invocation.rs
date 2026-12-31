@@ -387,10 +387,11 @@ impl<'a, 'b> MacroInvocation<'a, 'b> {
 /// all at once, so an argument can't see a parameter that has the same name as one of its variables.
 #[derive(Default)]
 pub(crate) struct ArgBindings<'a> {
-    ids: Vec<TokenStream>,
+    names: Vec<(&'a str, proc_macro2::Span)>,
     tys: Vec<TokenStream>,
     values: Vec<TokenStream>,
-    locals: Vec<(&'a str, LocalMeta<'a>)>,
+    /// Arguments that are another name for a variable of the call site.
+    refs: Vec<(&'a str, String)>,
 }
 
 impl<'a> ArgBindings<'a> {
@@ -438,7 +439,7 @@ impl<'a> ArgBindings<'a> {
 
         let value = match var {
             Some(var) if ty.is_none() => {
-                self.locals.push((name, LocalMeta::var_with_ref(var)));
+                self.refs.push((name, var));
                 return Ok(());
             }
             Some(var) => {
@@ -468,9 +469,8 @@ impl<'a> ArgBindings<'a> {
             }
             None => quote_spanned! { span => _ },
         });
-        self.ids.push(field_new(name, span));
+        self.names.push((name, span));
         self.values.push(value);
-        self.locals.push((name, LocalMeta::var_decl()));
         Ok(())
     }
 
@@ -481,18 +481,24 @@ impl<'a> ArgBindings<'a> {
         span: proc_macro2::Span,
     ) {
         let Self {
-            ids,
+            names,
             tys,
             values,
-            locals,
+            refs,
         } = self;
-        if !ids.is_empty() {
+        for (name, var) in refs {
+            generator
+                .locals
+                .insert(Cow::Borrowed(name), LocalMeta::var_with_ref(var));
+        }
+        if !names.is_empty() {
+            let ids = names
+                .into_iter()
+                .map(|(name, span)| field_new(&generator.locals.declare(name, false), span))
+                .collect::<Vec<_>>();
             buf.write_tokens(quote_spanned! { span =>
                 let (#(#ids,)*): (#(#tys,)*) = (#(#values,)*);
             });
-        }
-        for (name, meta) in locals {
-            generator.locals.insert(Cow::Borrowed(name), meta);
         }
     }
 }
