@@ -483,7 +483,7 @@ const _: () = {
 
 /// In here, we inspect in the expression if it is a literal, and if it is, whether it
 /// can be escaped at compile time.
-fn compile_time_escape<'a>(expr: &Expr<'a>, escaper: &str) -> Option<Writable<'a>> {
+fn compile_time_escape<'a>(expr: &Expr<'a>, generator: &Generator<'a, '_>) -> Option<Writable<'a>> {
     // we only optimize for known escapers
     enum OutputKind {
         Html,
@@ -491,7 +491,7 @@ fn compile_time_escape<'a>(expr: &Expr<'a>, escaper: &str) -> Option<Writable<'a
     }
 
     // we only optimize for known escapers
-    let output = match escaper.strip_prefix("askama::filters::")? {
+    let output = match generator.input.escaper.strip_prefix("askama::filters::")? {
         "Html" => OutputKind::Html,
         "Text" => OutputKind::Text,
         _ => return None,
@@ -602,6 +602,8 @@ fn compile_time_escape<'a>(expr: &Expr<'a>, escaper: &str) -> Option<Writable<'a
         }
         Expr::BoolLit { value: true, .. } => Cow::Borrowed("true"),
         Expr::BoolLit { value: false, .. } => Cow::Borrowed("false"),
+        // the literal was already escaped when it was bound to the variable
+        Expr::Var { name, .. } => return generator.locals.get(name)?.literal.clone(),
         _ => return None,
     };
 
@@ -621,9 +623,11 @@ fn compile_time_escape<'a>(expr: &Expr<'a>, escaper: &str) -> Option<Writable<'a
 }
 
 #[derive(Clone, Default, Debug)]
-struct LocalVariableMeta {
+struct LocalVariableMeta<'a> {
     refs: Option<String>,
     initialized: bool,
+    /// The escaped output, if the variable is a macro argument that is known to be a literal.
+    literal: Option<Writable<'a>>,
 }
 
 #[derive(Clone)]
@@ -645,7 +649,7 @@ impl core::fmt::Debug for LocalCallerMeta<'_> {
 #[derive(Clone, Debug)]
 enum LocalMeta<'a> {
     /// Normal variable
-    Variable(LocalVariableMeta),
+    Variable(LocalVariableMeta<'a>),
 
     /// This special variable is a caller alias. It's another name for caller().
     CallerAlias(Box<LocalCallerMeta<'a>>),
@@ -662,6 +666,7 @@ impl<'a> LocalMeta<'a> {
         Self::Variable(LocalVariableMeta {
             refs: None,
             initialized: false,
+            literal: None,
         })
     }
 
@@ -670,14 +675,16 @@ impl<'a> LocalMeta<'a> {
         Self::Variable(LocalVariableMeta {
             refs: None,
             initialized: true,
+            literal: None,
         })
     }
 
-    /// Variable referencing another
-    const fn var_with_ref(refs: String) -> Self {
+    /// Macro argument, which is either a new variable or references another one
+    const fn arg(refs: Option<String>, literal: Option<Writable<'a>>) -> Self {
         Self::Variable(LocalVariableMeta {
-            refs: Some(refs),
-            initialized: true,
+            initialized: refs.is_some(),
+            refs,
+            literal,
         })
     }
 
@@ -726,7 +733,7 @@ impl<'a> MapChain<'a> {
     /// # Returns
     /// - `Some(LocalVariableMeta)` if the first encountered entry for key was a variable
     /// - `None` otherwise
-    fn get<'b>(&'b self, key: &str) -> Option<&'b LocalVariableMeta> {
+    fn get<'b>(&'b self, key: &str) -> Option<&'b LocalVariableMeta<'a>> {
         match self.scopes.iter().rev().find_map(|set| set.get(key)) {
             Some(LocalMeta::Variable(var)) => Some(var),
             _ => None,
@@ -875,7 +882,7 @@ impl<'a> Deref for WritableBuffer<'a> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Writable<'a> {
     Lit {
         value: Cow<'a, str>,

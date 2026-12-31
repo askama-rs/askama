@@ -5,12 +5,14 @@ use std::mem;
 use std::str::FromStr;
 
 use parser::node::{Call, Macro, Ws};
-use parser::{Expr, Span, TyGenerics};
+use parser::{Expr, Num, Span, TyGenerics, TyGenericsKind};
 use proc_macro2::TokenStream;
 use quote::quote_spanned;
 
 use crate::generator::node::AstLevel;
-use crate::generator::{BlockInfo, Generator, LocalMeta, MapChain, RenderFor, is_copyable};
+use crate::generator::{
+    BlockInfo, Generator, LocalMeta, MapChain, RenderFor, compile_time_escape, is_copyable,
+};
 use crate::heritage::Context;
 use crate::integration::Buffer;
 use crate::{CompileError, HashMap, SizeHint, field_new, quote_into};
@@ -436,9 +438,22 @@ impl<'a> ArgBindings<'a> {
             _ => None,
         };
 
+        let literal = match expr {
+            Expr::NamedArgument { value, .. } => value,
+            _ => expr,
+        };
+        let literal = match literal {
+            // The type decides how the value is printed, and a float might be inferred to be `f32`.
+            _ if ty.is_some_and(|ty| !is_primitive(ty)) => None,
+            Expr::NumLit {
+                num: Num::Float(_, None),
+                ..
+            } => None,
+            _ => compile_time_escape(literal, generator),
+        };
         let value = match var {
             Some(var) if ty.is_none() => {
-                self.locals.push((name, LocalMeta::var_with_ref(var)));
+                self.locals.push((name, LocalMeta::arg(Some(var), literal)));
                 return Ok(());
             }
             Some(var) => {
@@ -470,7 +485,7 @@ impl<'a> ArgBindings<'a> {
         });
         self.ids.push(field_new(name, span));
         self.values.push(value);
-        self.locals.push((name, LocalMeta::var_decl()));
+        self.locals.push((name, LocalMeta::arg(None, literal)));
         Ok(())
     }
 
@@ -495,6 +510,18 @@ impl<'a> ArgBindings<'a> {
             generator.locals.insert(Cow::Borrowed(name), meta);
         }
     }
+}
+
+/// Whether a literal is printed the same if it is bound to a variable of this type.
+fn is_primitive(ty: &TyGenerics<'_>) -> bool {
+    const PRIMITIVES: &[&str] = &[
+        "bool", "char", "str", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32",
+        "u64", "u128", "usize",
+    ];
+    matches!(
+        &ty.kind,
+        TyGenericsKind::Path { path, .. } if path.len() == 1 && PRIMITIVES.contains(&path[0].name)
+    )
 }
 
 impl<'a> Generator<'a, '_> {
