@@ -70,12 +70,12 @@ impl<'a> Generator<'a, '_> {
             Expr::BoolLit { value, .. } => self.visit_bool_lit(ctx, buf, value, expr.span()),
             Expr::NumLit {
                 num_with_suffix, ..
-            } => self.visit_num_lit(buf, num_with_suffix, ctx.span_for_node(expr.span())),
+            } => self.visit_num_lit(buf, num_with_suffix, ctx.span_for_node(expr.span()))?,
             Expr::StrLit { ref inner, .. } => {
-                self.visit_str_lit(buf, inner, ctx.span_for_node(expr.span()))
+                self.visit_str_lit(buf, inner, ctx.span_for_node(expr.span()))?
             }
             Expr::CharLit { ref inner, .. } => {
-                self.visit_char_lit(buf, inner, ctx.span_for_node(expr.span()))
+                self.visit_char_lit(buf, inner, ctx.span_for_node(expr.span()))?
             }
             Expr::Var { name, .. } => self.visit_var(ctx, buf, name, expr.span()),
             Expr::Path { ref components, .. } => self.visit_path(ctx, buf, components),
@@ -318,7 +318,7 @@ impl<'a> Generator<'a, '_> {
         let span = ctx.span_for_node(cond.span);
         buf.write_token(Token![let], span);
         if let Some(ref target) = cond.target {
-            self.visit_target(ctx, buf, true, true, target, span);
+            self.visit_target(ctx, buf, true, true, target, span)?;
         }
         quote_into!(buf, span, { = &#expr_buf });
         self.visit_expr_not_first(ctx, buf, &cond.expr, display_wrap)
@@ -1038,14 +1038,14 @@ impl<'a> Generator<'a, '_> {
             content, prefix, ..
         }: &StrLit<'_>,
         span: proc_macro2::Span,
-    ) -> DisplayWrap {
+    ) -> Result<DisplayWrap, CompileError> {
         let repr = match prefix {
             Some(StrPrefix::Binary) => format!(r#"b"{content}""#),
             Some(StrPrefix::CLike) => format!(r#"c"{content}""#),
             None => format!(r#""{content}""#),
         };
-        buf.write_literal(&repr, span);
-        DisplayWrap::Unwrapped
+        buf.write_literal(&repr, span)?;
+        Ok(DisplayWrap::Unwrapped)
     }
 
     fn visit_char_lit(
@@ -1053,18 +1053,23 @@ impl<'a> Generator<'a, '_> {
         buf: &mut Buffer,
         &CharLit { prefix, content }: &CharLit<'_>,
         span: proc_macro2::Span,
-    ) -> DisplayWrap {
+    ) -> Result<DisplayWrap, CompileError> {
         let repr = match prefix {
             Some(CharPrefix::Binary) => format!(r#"b'{content}'"#),
             None => format!(r#"'{content}'"#),
         };
-        buf.write_literal(&repr, span);
-        DisplayWrap::Unwrapped
+        buf.write_literal(&repr, span)?;
+        Ok(DisplayWrap::Unwrapped)
     }
 
-    fn visit_num_lit(&mut self, buf: &mut Buffer, s: &str, span: proc_macro2::Span) -> DisplayWrap {
-        buf.write_literal(s, span);
-        DisplayWrap::Unwrapped
+    fn visit_num_lit(
+        &mut self,
+        buf: &mut Buffer,
+        s: &str,
+        span: proc_macro2::Span,
+    ) -> Result<DisplayWrap, CompileError> {
+        buf.write_literal(s, span)?;
+        Ok(DisplayWrap::Unwrapped)
     }
 
     pub(super) fn visit_target(
@@ -1075,7 +1080,7 @@ impl<'a> Generator<'a, '_> {
         first_level: bool,
         target: &Target<'a>,
         span: proc_macro2::Span,
-    ) {
+    ) -> Result<(), CompileError> {
         match target {
             &Target::Placeholder(s) => quote_into!(buf, ctx.span_for_node(s), { _ }),
             Target::Rest(var_name, s) => {
@@ -1100,10 +1105,10 @@ impl<'a> Generator<'a, '_> {
             Target::OrChain(targets, s) => match targets.as_slice() {
                 [] => quote_into!(buf, ctx.span_for_node(*s), { _ }),
                 [first_target, targets @ ..] => {
-                    self.visit_target(ctx, buf, initialized, first_level, first_target, span);
+                    self.visit_target(ctx, buf, initialized, first_level, first_target, span)?;
                     for target in targets {
                         buf.write_token(Token![|], ctx.span_for_node(target.span()));
-                        self.visit_target(ctx, buf, initialized, first_level, target, span);
+                        self.visit_target(ctx, buf, initialized, first_level, target, span)?;
                     }
                 }
             },
@@ -1111,7 +1116,7 @@ impl<'a> Generator<'a, '_> {
                 buf.write_separated_path(ctx, path);
                 let mut targets_buf = Buffer::new();
                 for target in targets {
-                    self.visit_target(ctx, &mut targets_buf, initialized, false, target, span);
+                    self.visit_target(ctx, &mut targets_buf, initialized, false, target, span)?;
                     targets_buf.write_token(Token![,], ctx.span_for_node(target.span()));
                 }
                 let targets_buf = targets_buf.into_token_stream();
@@ -1120,7 +1125,7 @@ impl<'a> Generator<'a, '_> {
             Target::Array(targets, _) => {
                 let mut targets_buf = Buffer::new();
                 for target in targets {
-                    self.visit_target(ctx, &mut targets_buf, initialized, false, target, span);
+                    self.visit_target(ctx, &mut targets_buf, initialized, false, target, span)?;
                     targets_buf.write_token(Token![,], ctx.span_for_node(target.span()));
                 }
                 let targets_buf = targets_buf.into_token_stream();
@@ -1145,7 +1150,7 @@ impl<'a> Generator<'a, '_> {
                         false,
                         &named_target.dest,
                         span,
-                    );
+                    )?;
                     targets_buf.write_token(Token![,], span);
                 }
                 let targets_buf = targets_buf.into_token_stream();
@@ -1160,21 +1165,21 @@ impl<'a> Generator<'a, '_> {
                 if first_level {
                     buf.write_token(Token![&], span);
                 }
-                self.visit_str_lit(buf, s, span);
+                self.visit_str_lit(buf, s, span)?;
             }
             &Target::NumLit(repr, _, span) => {
                 let span = ctx.span_for_node(span);
                 if first_level {
                     buf.write_token(Token![&], span);
                 }
-                self.visit_num_lit(buf, repr, span);
+                self.visit_num_lit(buf, repr, span)?;
             }
             Target::CharLit(s, span) => {
                 let span = ctx.span_for_node(*span);
                 if first_level {
                     buf.write_token(Token![&], span);
                 }
-                self.visit_char_lit(buf, s, span);
+                self.visit_char_lit(buf, s, span)?;
             }
             &Target::BoolLit(s, span) => {
                 let span = ctx.span_for_node(span);
@@ -1187,7 +1192,8 @@ impl<'a> Generator<'a, '_> {
                     _ => unreachable!(),
                 }
             }
-        }
+        };
+        Ok(())
     }
 }
 

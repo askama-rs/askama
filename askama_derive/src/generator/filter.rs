@@ -723,7 +723,7 @@ impl<'a> Generator<'a, '_> {
         {
             let span = ctx.span_for_node(node);
             let mut filter = Buffer::new();
-            self.visit_str_lit(&mut filter, inner, span);
+            self.visit_str_lit(&mut filter, inner, span)?;
             if !tail.is_empty() {
                 filter.write_token(Token![,], ctx.span_for_node(node));
                 self.visit_args(ctx, &mut filter, tail)?;
@@ -774,7 +774,7 @@ impl<'a> Generator<'a, '_> {
         };
         let span = ctx.span_for_node(node);
         let mut filter = Buffer::new();
-        self.visit_str_lit(&mut filter, inner, span);
+        self.visit_str_lit(&mut filter, inner, span)?;
         let source = self.visit_arg(ctx, source, ctx.span_for_node(source.span()))?;
         let filter = filter.into_token_stream();
         buf.write_tokens(quote_spanned!(span=>

@@ -194,18 +194,36 @@ impl Buffer {
         token(span).to_tokens(&mut self.buf);
     }
 
-    pub(crate) fn write_literal(&mut self, repr: &str, span: proc_macro2::Span) {
+    pub(crate) fn write_literal(
+        &mut self,
+        repr: &str,
+        span: proc_macro2::Span,
+    ) -> Result<(), CompileError> {
         if self.discard {
-            return;
+            return Ok(());
         }
         self.handle_str_lit();
-        self._write_literal_repr(repr, span);
+        self._write_literal_repr(repr, span)
     }
 
-    fn _write_literal_repr(&mut self, repr: &str, span: proc_macro2::Span) {
-        let mut literal: Literal = repr.parse().unwrap();
+    fn _write_literal_repr(
+        &mut self,
+        repr: &str,
+        span: proc_macro2::Span,
+    ) -> Result<(), CompileError> {
+        let mut literal: Literal = match repr.parse() {
+            Ok(lit) => lit,
+            Err(_error) => {
+                return Err(CompileError::no_file_info(
+                    format!("Invalid literal `{repr}`"),
+                    Some(span),
+                ));
+            }
+        };
+
         literal.set_span(span);
         literal.to_tokens(&mut self.buf);
+        Ok(())
     }
 
     pub(crate) fn write_field(&mut self, name: &str, span: proc_macro2::Span) {
