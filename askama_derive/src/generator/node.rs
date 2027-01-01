@@ -444,7 +444,7 @@ impl<'a> Generator<'a, '_> {
                             Expr::BinOp { inner, .. } if matches!(inner.op, "||" | "&&") => {
                                 let display_wrap =
                                     this.visit_expr_first(ctx, &mut expr_buf, &inner.lhs)?;
-                                this.visit_target(ctx, buf, true, true, target, expr_span);
+                                this.visit_target(ctx, buf, true, true, target, expr_span)?;
                                 this.visit_expr_not_first(
                                     ctx,
                                     &mut expr_buf,
@@ -458,7 +458,7 @@ impl<'a> Generator<'a, '_> {
                             _ => {
                                 let display_wrap =
                                     this.visit_expr_first(ctx, &mut expr_buf, expr)?;
-                                this.visit_target(ctx, buf, true, true, target, expr_span);
+                                this.visit_target(ctx, buf, true, true, target, expr_span)?;
                                 this.visit_expr_not_first(ctx, &mut expr_buf, expr, display_wrap)?;
                                 quote_into!(buf, target_span, { = &#expr_buf });
                             }
@@ -562,7 +562,7 @@ impl<'a> Generator<'a, '_> {
                     if index != 0 {
                         targets_buf.write_token(Token![|], span);
                     }
-                    this.visit_target(ctx, &mut targets_buf, true, true, target, span);
+                    this.visit_target(ctx, &mut targets_buf, true, true, target, span)?;
                 }
 
                 let mut arm_buf = Buffer::new();
@@ -650,7 +650,7 @@ impl<'a> Generator<'a, '_> {
             if let Some(cond) = &loop_block.cond {
                 this.push_locals(|this| {
                     let mut target_buf = Buffer::new();
-                    this.visit_target(ctx, &mut target_buf, true, true, &loop_block.var, span);
+                    this.visit_target(ctx, &mut target_buf, true, true, &loop_block.var, span)?;
                     let target_buf = target_buf.into_token_stream();
                     let mut expr_buf = Buffer::new();
                     this.visit_expr(ctx, &mut expr_buf, cond)?;
@@ -672,7 +672,7 @@ impl<'a> Generator<'a, '_> {
 
             let mut then_size_hint = this.push_locals(|this| {
                 let mut target_buf = Buffer::new();
-                this.visit_target(ctx, &mut target_buf, true, true, &loop_block.var, span);
+                this.visit_target(ctx, &mut target_buf, true, true, &loop_block.var, span)?;
                 let target_buf = target_buf.into_token_stream();
 
                 let mut loop_body_buf = Buffer::new();
@@ -1111,7 +1111,7 @@ impl<'a> Generator<'a, '_> {
             }
         }
 
-        self.visit_target(ctx, buf, true, true, &l.var, span);
+        self.visit_target(ctx, buf, true, true, &l.var, span)?;
         Ok(size_hint)
     }
 
@@ -1329,7 +1329,7 @@ impl<'a> Generator<'a, '_> {
         if c.is_mutable {
             buf.write_token(Token![mut], span);
         }
-        self.visit_target(ctx, buf, false, true, &Target::Name(c.var_name), span);
+        self.visit_target(ctx, buf, false, true, &Target::Name(c.var_name), span)?;
         buf.write_token(Token![;], span);
 
         Ok(size_hint)
