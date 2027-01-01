@@ -241,11 +241,31 @@ impl<T: fmt::Display> fmt::Display for Center<T> {
         {
             let mut buffer = alloc::string::String::new();
             write!(buffer, "{}", self.src)?;
-            write!(f, "{: ^1$}", buffer, self.width)
+            // Same as `write!(f, "{: ^1$}", buffer, self.width)`, but `Formatter` writes the
+            // padding one `char` at a time.
+            let padding = self.width.saturating_sub(buffer.chars().count());
+            write_spaces(f, padding / 2)?;
+            f.write_str(&buffer)?;
+            write_spaces(f, padding.div_ceil(2))
         }
         #[cfg(not(feature = "alloc"))]
         write!(f, "{: ^1$}", self.src, self.width)
     }
+}
+
+#[cfg(feature = "alloc")]
+fn write_spaces(f: &mut fmt::Formatter<'_>, mut count: usize) -> fmt::Result {
+    const SPACES: &str = match core::str::from_utf8(&[b' '; 32]) {
+        Ok(spaces) => spaces,
+        Err(_) => panic!(),
+    };
+
+    while count > 0 {
+        let len = count.min(SPACES.len());
+        f.write_str(&SPACES[..len])?;
+        count -= len;
+    }
+    Ok(())
 }
 
 /// For a value of `±1` by default an empty string `""` is returned, otherwise `"s"`.
